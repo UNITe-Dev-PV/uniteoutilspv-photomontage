@@ -70,13 +70,13 @@ Ou taper `/nouveau-phom {projet}` : la même procédure, en commande.
 
 ## 5. Transmettre ce qu'on apprend
 
-À la fin d'un projet, ou dès qu'une leçon se dégage, demander à Claude :
+C'est **automatique** : à chaque livraison d'une vue, Claude consigne de lui-même ce que le projet a
+appris dans `connaissances/` (défauts relevés et leurs causes, valeurs mesurées, pièges, décisions),
+le pousse sur une branche `connaissances/...`, et une action GitHub ouvre la pull request. Il vous
+dit en une ligne par note ce qu'il a consigné. Le responsable PHOM relit et fusionne.
 
-> Consigne ce que ce projet nous a appris dans `connaissances/`, corrige les notes devenues fausses,
-> et ouvre une pull request avec le code et les notes.
-
-Le responsable PHOM relit et fusionne. Ce qui reste dans la seule mémoire de votre Claude est
-perdu pour les autres.
+Pour le déclencher à un autre moment : `/consigner`. S'il oublie, le lui rappeler : ce qui reste
+dans la seule mémoire de votre Claude est perdu pour les autres.
 
 ## 6. À ne jamais faire
 
