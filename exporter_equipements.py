@@ -306,7 +306,7 @@ def _rayon_plan_citerne(theta, cote):
 
 
 def geometrie_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, marge=2.0,
-                      tuck=0.045, cle="citerne"):
+                      tuck=0.045, cle="citerne", sol=None, limite=None):
     """Bache souple, cotee et profilee sur la planche PC5 « CITERNE ~ 120 m3 ».
 
     Cotes du plan : 11,70 x 8,90 m en oeuvre, 1,50 m au centre, RAL 6011.
@@ -326,6 +326,14 @@ def geometrie_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, marge=2.0,
     g = geo[cle]
     c, ex, ey, _ = _base(g["centre"], g["angle"], 1.0, 1.0)
     a, b = cote[0] / 2, cote[1] / 2
+    # ⚠️ LA BACHE SE POSE SUR LA PLATEFORME, PAS SUR LA PENTE. Quand le terrain
+    # sous l'emprise bouge de plus de `SEUIL_PLATEFORME`, on nivelle, et c'est
+    # ce niveau-la qui porte la membrane ET ses accessoires.
+    niveau = niveau_plateforme(geo, cote, marge, sol, cle)
+    assise = zsol if niveau is None else niveau
+    if niveau is not None:
+        marge = marge_admissible(g["centre"], g["angle"], cote, marge,
+                                 niveau, sol, limite)
     pvc = {"v": [], "f": []}
     ntheta, nz = 72, 18
 
@@ -345,7 +353,7 @@ def geometrie_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, marge=2.0,
         u, z = meridien(t)
         R = rayon_plan(theta) * u
         p = c + ex * (R * math.cos(theta)) + ey * (R * math.sin(theta))
-        return [p[0], p[1], zsol + 0.01 + z]
+        return [p[0], p[1], assise + 0.01 + z]
 
     # Sommets calcules d'abord, pour en deduire les UV EN METRES dont le
     # materiau a besoin : u = abscisse le long du contour, v = abscisse
@@ -372,11 +380,188 @@ def geometrie_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, marge=2.0,
                           [U[i + 1], V[i + 1][j + 1]], [U[i], V[i][j + 1]]]
     # plateforme en grave, au niveau du terrain naturel
     plateforme = {"v": [], "f": []}
+    if niveau is None:
+        _, _, _, k = _base(g["centre"], g["angle"],
+                           cote[0] + 2 * marge, cote[1] + 2 * marge)
+        plateforme["f"].append(_quad(plateforme["v"],
+                                     *[[q[0], q[1], zsol + 0.005] for q in k]))
+    else:
+        # ⚠️ LA DALLE PREND `assise`, PAS `zsol`. Ecrit `zsol` — l'altitude
+        # BRUTE du terrain au centre — la dalle se posait 0,52 m sous la
+        # membrane, qui est a `niveau`. La bache flottait donc au-dessus de sa
+        # propre plateforme, et on voyait DESSOUS : mesure du 27/10/2026, sous
+        # le bord avant de la bache (23,3 m) la dalle apparaissait a 26,6 m,
+        # soit 3,3 m de regard sous l'ouvrage pour 0,70 m de vide.
+        #
+        # ⚠️ ET LE CONTROLE QUI AURAIT DU LE VOIR NE LE VOYAIT PAS : l'ecart
+        # image entre le bas de la bache et le premier pixel de dalle valait
+        # 1 px, ce qui semblait prouver le contact. Un ecart d'IMAGE ne dit
+        # rien tant qu'on ne compare pas les DISTANCES : ici 23,3 contre 26,6.
+        plateforme = _plateforme_nivelee(g["centre"], g["angle"], cote, marge,
+                                         assise, sol)
+    return pvc, plateforme
+
+
+#: Denivele sous l'emprise, en metres, au-dela duquel la citerne ne peut plus
+#: se poser sur le terrain naturel et demande une plateforme NIVELEE.
+SEUIL_PLATEFORME = 0.25
+
+#: Fruit du talus de la plateforme : 1,5 horizontal pour 1 vertical.
+FRUIT_TALUS = 1.5
+
+
+def marge_admissible(centre, angle, cote, marge, z_pad, sol, limite,
+                     pas=0.1, mini=0.3):
+    """La plus grande marge, au plus `marge`, dont le TERRASSEMENT tient dedans.
+
+    ⚠️ UNE PLATEFORME NE DEBORDE PAS DE L'ENCEINTE. A Saint-Hilaire la citerne
+    sud n'est qu'a 1,79 m de la cloture : a 2,00 m de marge, 11 m2 de dalle et
+    de talus — 6 % — passaient DE L'AUTRE COTE du grillage. Le chef de projet
+    l'a vu, et la dalle y perdait sa reference au sol : elle filait vers
+    l'observateur sous la cloture, et la bache semblait « voler au dessus de
+    la plateforme ».
+
+    On RABOTE LA MARGE plutot que de decouper la dalle : un terrassement se
+    dimensionne a la place disponible, et un rectangle rabote reste un
+    rectangle — alors qu'une dalle coupee par la limite ne l'est plus, ce que
+    le chef de projet avait deja releve.
+    """
+    if limite is None:
+        return marge
+    from shapely.geometry import Polygon
+    m = float(marge)
+    reste = None
+    while m >= mini:
+        toe = Polygon(contour_plateforme(centre, angle, cote, m, z_pad, sol))
+        reste = toe.difference(limite).area
+        if reste <= 0.05:
+            return m
+        m -= pas
+    # ⚠️ ON NE RABOTE PAS EN SILENCE JUSQU'A L'IMPOSSIBLE. Si meme la marge
+    # minimale deborde, c'est que l'ouvrage lui-meme ne tient pas dans son
+    # enceinte — le talus seul peut y suffire sur une forte pente. On rend la
+    # marge minimale, mais on le DIT : c'est au plan d'etre repris, pas au
+    # montage de cacher que le terrassement sort de la limite.
+    print(f"  ⚠ terrassement de citerne : meme a {mini:.2f} m de marge il "
+          f"reste {reste:.1f} m2 hors de l'enceinte — a remonter au plan")
+    return mini
+
+
+def niveau_plateforme(geo, cote=(11.7, 8.9), marge=2.0, sol=None,
+                      cle="citerne", seuil=SEUIL_PLATEFORME):
+    """Altitude de la plateforme nivelee, ou None si le terrain s'en passe.
+
+    ⚠️ UNE BACHE SOUPLE EST PLATE, LE TERRAIN NON. `geometrie_citerne` la posait
+    sur UNE altitude — celle du centre — et le capteur d'ombre, lui, suit le
+    MNT. Sur une pente, le sol remonte donc sur un flanc et redescend sur
+    l'autre : la citerne sort a demi enterree d'un cote et flottante de
+    l'autre. Mesure du 25/10/2026, Saint-Hilaire citerne sud : 0,80 m de
+    denivele sous une empreinte de 8,1 x 7,4 m — 9,4 % — pour une bache qui ne
+    fait que 1,50 m de haut. Le chef de projet l'a vu deux fois : « la citerne
+    semble comme semi-enterree », puis « pas entierement sur sa plateforme ».
+
+    C'est que sur un tel terrain on NIVELLE : une bache de 120 m3 se pose sur
+    une plateforme dressee, pas sur la pente.
+
+    ⚠️ ET ON LA CALE AU NIVEAU AMONT, PAS A LA MOYENNE. Premier essai : la
+    moyenne de l'emprise elargie, qui equilibre deblai et remblai. Elle
+    EXCAVAIT la dalle de 1,04 m du cote haut — et comme l'observateur est de ce
+    cote-la, la crete du deblai passait devant le tablier et devant le pied de
+    la bache. Mesure : le terrain coupe le rayon a partir de 16,6 m, et le
+    rendu de la grave s'arretait net a v = 312 quand la dalle se projette
+    jusqu'a v = 351. L'ouvrage restait « a moitie enterre » derriere son propre
+    talus.
+    Une plateforme de citerne ne se creuse pas : elle DRAINE, donc elle se cale
+    au niveau de son bord amont et tout le reste est du remblai. On prend le
+    95e centile de l'emprise elargie — le bord amont, sans se faire dicter par
+    un point haut isole du MNT.
+
+    Rend None quand le denivele reste sous `seuil` : les sites plats gardent la
+    dalle au terrain naturel, et les montages deja livres ne bougent pas.
+    """
+    if sol is None:
+        return None
+    g = geo[cle]
     _, _, _, k = _base(g["centre"], g["angle"],
                        cote[0] + 2 * marge, cote[1] + 2 * marge)
-    plateforme["f"].append(_quad(plateforme["v"],
-                                 *[[q[0], q[1], zsol + 0.005] for q in k]))
-    return pvc, plateforme
+    k = np.asarray(k, float)[:, :2]
+    z = [float(sol(*(k[0] + (k[1] - k[0]) * a + (k[3] - k[0]) * b)))
+         for a in np.linspace(0.0, 1.0, 7) for b in np.linspace(0.0, 1.0, 7)]
+    z = np.asarray(z, float)
+    if float(z.max() - z.min()) <= seuil:
+        return None
+    return float(np.percentile(z, 95))
+
+
+def contour_plateforme(centre, angle, cote, marge, z_pad, sol,
+                       fruit=FRUIT_TALUS, pas=12):
+    """Le PIED DU TALUS, en plan : l'emprise reelle de l'ouvrage de terrassement.
+
+    ⚠️ ELLE SERT A PERCER LE CAPTEUR D'OMBRE. Une plateforme nivelee est une
+    surface DURE : le terrain naturel n'existe plus dessous. Laisse entier, le
+    capteur — qui suit le MNT — traverse la dalle du cote amont et laisse un
+    vide du cote aval. Mesure du 27/10/2026, Saint-Hilaire : la dalle sortait
+    en coin qui se pince, et la bache « semble leviter au dessus du sol ».
+    C'est exactement le defaut deja paye sur le local technique de Sarnois, et
+    la reponse est la meme — voir `trous` dans `capteur_ombre` : la separation
+    se fait EN PLAN.
+
+    La couche SDIS, elle, ecarte volontairement la bache des surfaces dures
+    (« la bache est un volume ») : c'est vrai du volume, pas de sa plateforme.
+    """
+    _, _, _, k = _base(centre, angle, cote[0] + 2 * marge, cote[1] + 2 * marge)
+    k = np.asarray(k, float)[:, :2]
+    c2 = k.mean(axis=0)
+    toe = []
+    for i in range(4):
+        a_, b_ = k[i], k[(i + 1) % 4]
+        d = b_ - a_
+        n = np.array([d[1], -d[0]], float)
+        n /= max(np.linalg.norm(n), 1e-9)
+        if float(np.dot(n, a_ - c2)) < 0:
+            n = -n
+        for j in range(pas):
+            p = a_ + d * (j / pas)
+            toe.append(p + n * abs(z_pad - float(sol(*p))) * fruit)
+    return np.asarray(toe, float)
+
+
+def _plateforme_nivelee(centre, angle, cote, marge, z_pad, sol,
+                        fruit=FRUIT_TALUS, pas=12):
+    """Dalle horizontale a `z_pad`, et son talus jusqu'au terrain naturel.
+
+    Le talus est indispensable : une dalle horizontale posee seule sur une
+    pente FLOTTE du cote bas — c'est ce qui se lisait comme « pas entierement
+    sur sa plateforme ». Il se developpe vers l'EXTERIEUR, a `fruit` pour un,
+    et il monte en deblai la ou le terrain domine la dalle.
+    """
+    bloc = {"v": [], "f": []}
+    _, _, _, k = _base(centre, angle, cote[0] + 2 * marge, cote[1] + 2 * marge)
+    k = np.asarray(k, float)[:, :2]
+    bloc["f"].append(_quad(bloc["v"], *[[p[0], p[1], z_pad] for p in k]))
+    #: contour echantillonne, avec la normale SORTANTE de chaque cote
+    bord, sortant = [], []
+    c2 = k.mean(axis=0)
+    for i in range(4):
+        a, b = k[i], k[(i + 1) % 4]
+        d = b - a
+        n = np.array([d[1], -d[0]], float)
+        n /= max(np.linalg.norm(n), 1e-9)
+        if float(np.dot(n, a - c2)) < 0:
+            n = -n
+        for j in range(pas):
+            bord.append(a + d * (j / pas))
+            sortant.append(n)
+    for i in range(len(bord)):
+        p, q = bord[i], bord[(i + 1) % len(bord)]
+        np_, nq = sortant[i], sortant[(i + 1) % len(bord)]
+        zp, zq = float(sol(*p)), float(sol(*q))
+        ep = p + np_ * abs(z_pad - zp) * fruit
+        eq = q + nq * abs(z_pad - zq) * fruit
+        bloc["f"].append(_quad(bloc["v"], [p[0], p[1], z_pad],
+                               [q[0], q[1], z_pad], [eq[0], eq[1], zq],
+                               [ep[0], ep[1], zp]))
+    return bloc
 
 
 def _cylindre(bloc, base, axe, rayon, longueur, n=12, capuchon=True):
@@ -400,7 +585,8 @@ def _cylindre(bloc, base, axe, rayon, longueur, n=12, capuchon=True):
 
 
 def accessoires_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, tuck=0.045,
-                        oeil=None, cle="citerne"):
+                        oeil=None, acces=None, cle="citerne", sol=None,
+                        marge=2.0):
     """Trop-plein, trappe de visite et raccord pompier.
 
     Positions relevees sur la vue de dessus de la planche PC5 : le trop-plein a
@@ -412,10 +598,26 @@ def accessoires_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, tuck=0.045,
 
     Les accessoires se posent SUR la membrane : leur altitude se deduit du
     meridien, sinon ils flottent ou s'enfoncent.
+
+    ⚠️ LE RACCORD REGARDE LA PISTE, PAS L'OBSERVATEUR. Il etait pose « au pied
+    du long pan qui regarde l'observateur », ce qui le rendait visible — et
+    inaccessible. Un raccord pompier est l'endroit ou l'engin du SDIS se
+    branche : il donne sur la voie engin, par construction. Releve du
+    25/10/2026 sur Saint-Hilaire SV_Sud : la piste la plus proche est du cote
+    OPPOSE a l'observateur pour les DEUX citernes du projet (-7,6 m et +8,1 m
+    de part et d'autre de l'axe), et le chef de projet l'a vu tout de suite —
+    « la il est cote cloture donc inaccessible ».
+    `acces` est un point (E, N) vers lequel le raccord doit donner : en
+    pratique le point de piste le plus proche. `oeil` ne sert plus que de
+    repli, quand aucune voie n'est connue.
     """
     g = geo[cle]
     c, ex, ey, _ = _base(g["centre"], g["angle"], 1.0, 1.0)
     a, b = cote[0] / 2, cote[1] / 2
+    #: MEME ASSISE QUE LA MEMBRANE, sinon les accessoires s'enfoncent ou
+    #: flottent de la hauteur du nivellement.
+    niveau = niveau_plateforme(geo, cote, marge, sol, cle)
+    zsol = zsol if niveau is None else niveau
     acier = {"v": [], "f": []}
     pompier = {"v": [], "f": []}
     plaque = {"v": [], "f": []}
@@ -444,10 +646,11 @@ def accessoires_citerne(geo, zsol, cote=(11.7, 8.9), haut=1.50, tuck=0.045,
     T = sur_la_bache(-0.001, 0.085)
     _cylindre(acier, T - np.array([0.0, 0.0, 0.03]), (0, 0, 1), 0.225, 0.075)
 
-    # raccord pompier : au pied du long pan qui regarde l'observateur
+    # raccord pompier : au pied du long pan qui donne sur la VOIE ENGIN
     cote_v = 1.0
-    if oeil is not None:
-        cote_v = 1.0 if float(np.dot(ey, np.asarray(oeil, float) - c)) > 0 else -1.0
+    repere = acces if acces is not None else oeil
+    if repere is not None:
+        cote_v = 1.0 if float(np.dot(ey, np.asarray(repere, float)[:2] - c)) > 0 else -1.0
     pied = c + ex * (0.15 * a) + ey * (cote_v * (b * (1.0 - tuck) + 0.34))
     base = np.array([pied[0], pied[1], zsol + 0.01])
     _cylindre(pompier, base, (0, 0, 1), 0.155, 0.46)
@@ -557,7 +760,10 @@ def exporter(nom_vue, sortie):
             cible["f"] += [[i + n0 for i in ff] for ff in part["f"]]
             if "uv" in cible and "uv" in part:
                 cible["uv"] += part["uv"]
-    acc_acier, acc_pompier, acc_plaque = accessoires_citerne(geo, z0, oeil=(E0, N0))
+    import ouvrages_techniques as OT
+    acc_acier, acc_pompier, acc_plaque = accessoires_citerne(
+        geo, z0, acces=OT.voie_la_plus_proche(scn, *geo["citerne"]["centre"]),
+        oeil=(E0, N0))
 
     # Conteneurs : le BESS de Sarnois occupe 8,06 x 6,00 m, ce qui loge DEUX
     # conteneurs de 6,06 x 2,44 m cote a cote avec le passage reglementaire —

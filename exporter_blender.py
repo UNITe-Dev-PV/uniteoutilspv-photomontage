@@ -108,6 +108,35 @@ def _quad(v, a, b, c, d):
     return [n, n + 1, n + 2, n + 3]
 
 
+def _barre(bloc, a, b, demi):
+    """Barre a section carree entre deux points quelconques de l'espace.
+
+    `_boite` extrude VERTICALEMENT depuis une base horizontale : elle ne sait
+    pas faire une panne couchee sous un plan incline, ni une diagonale. D'ou
+    cette primitive, qui construit son propre repere autour de l'axe.
+    """
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    d = b - a
+    n = float(np.linalg.norm(d))
+    if n < 1e-9:
+        return
+    u = d / n
+    ref = (np.array([0.0, 0.0, 1.0]) if abs(u[2]) < 0.9
+           else np.array([1.0, 0.0, 0.0]))
+    e1 = np.cross(u, ref)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(u, e1)
+    coin = [e1 * demi + e2 * demi, e1 * demi - e2 * demi,
+            -e1 * demi - e2 * demi, -e1 * demi + e2 * demi]
+    for k in range(4):
+        p, q = coin[k], coin[(k + 1) % 4]
+        bloc["f"].append(_quad(bloc["v"], list(a + p), list(a + q),
+                               list(b + q), list(b + p)))
+    bloc["f"].append(_quad(bloc["v"], *[list(a + p) for p in reversed(coin)]))
+    bloc["f"].append(_quad(bloc["v"], *[list(b + p) for p in coin]))
+
+
 def _boite(bloc, centre, ex, ey, demi_x, demi_y, hauteur):
     """Un pave pose sur `centre`, monte de `hauteur`. Six quads, normales dehors.
 
@@ -199,7 +228,7 @@ FONDATIONS = ("pieux", "longrines")
 STRUCTURES = ("monopieu", "bipieu")
 
 
-def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure="monopieu"):
+def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure=None):
     """Modules, cadres aluminium, panne, et le pied : pieux battus ou longrines.
 
     Les CADRES ne sont pas un detail decoratif : vus en rasant le long des
@@ -231,6 +260,26 @@ def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure="monopieu")
         raise ValueError(
             f"fondation {fondation!r} inconnue : attendu "
             + " ou ".join(repr(f) for f in FONDATIONS) + ".")
+    # ⚠️ UNE POSE MUETTE PREND LE MONOPIEU, ET ELLE DOIT LE DIRE. Le nombre de
+    # pieds ne traverse pas le contrat (voir plus haut) : il se redeclare dans
+    # la pose, et une pose qui l'oublie prenait le monopieu SANS UN MOT —
+    # alors que `STRUCTURES` note juste au-dessus que le bipieu est « de loin
+    # le plus courant ». Le defaut silencieux est donc le cas rare.
+    # Releve du 23/10/2026 : `pose_SV_Sud` et `pose_P02` de Saint-Hilaire
+    # etaient muettes, et l'ombriere — 16,5 m de rampant, bord haut a 5,9 m —
+    # est sortie sur UN seul pieu par portique. Le chef de projet l'a vu :
+    # « les structures sont a priori bi-poteaux ».
+    # On ne refuse pas — un parc de tables basses se pose bien sur un pieu —
+    # mais on nomme l'hypothese ET la table qui la rend douteuse.
+    if structure is None:
+        structure = "monopieu"
+        _r = max((float(np.linalg.norm((M._ordonner(t.q)[3] - M._ordonner(t.q)[0])[:2]))
+                  for t in scn.tables), default=0.0)
+        print(f"  ⚠ structure NON DECLAREE dans la pose : on prend "
+              f"{structure!r}. Le rampant le plus long vaut {_r:.2f} m"
+              + (" — a cette taille le bipieu est la regle, declarez-le "
+                 "(`\"structure\": \"bipieu\"`) si c'en est un."
+                 if _r > M.RAMPANT_OMBRIERE else "."))
     if structure not in STRUCTURES:
         raise ValueError(
             f"structure {structure!r} inconnue : attendu "
@@ -247,6 +296,7 @@ def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure="monopieu")
                  else (M.FRACTION_PIEU,))
     mod, met = {"v": [], "f": []}, {"v": [], "f": []}
     cadre, longrines = {"v": [], "f": []}, {"v": [], "f": []}
+    charpente = {"v": [], "f": []}
     for t in scn.tables:
         q = M._ordonner(t.q)
         b0, b1, h1, h0 = q
@@ -287,7 +337,17 @@ def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure="monopieu")
                                   list(pa1), list(pa0)))
         # poteaux verticaux, a l'aplomb de leur panne
         ex = long_vec / L
-        lat = np.array([-ex[1], ex[0], 0.0]) * (M.LARGEUR_PIEU / 2)
+        # ⚠️ LA SECTION DU POTEAU SUIT CE QU'IL PORTE. Voir `M.largeur_pieu` :
+        # 0,12 m sur une table basse de 7 m de rampant, 0,21 sur une ombriere
+        # de 16,7 m dont la tete est a plus de quatre metres. La constante
+        # unique faisait lire les grandes tables comme des petites posees haut.
+        _rampant = float(np.linalg.norm(pente))
+        _h = [float((b0 + pente * fr)[2]
+                    - sol_abs(float((b0 + pente * fr)[0]),
+                              float((b0 + pente * fr)[1]))) for fr in fractions]
+        _larg = M.largeur_pieu(M.ESPACEMENT_PIEUX * _rampant,
+                               sum(_h) / max(1, len(_h)))
+        lat = np.array([-ex[1], ex[0], 0.0]) * (_larg / 2)
         # l'axe de la pente, pris au sol : c'est celui de la longrine
         av = np.array([pente[0], pente[1], 0.0])
         prof = float(np.linalg.norm(av))
@@ -335,7 +395,51 @@ def geometrie_tables(scn, mnt, sol_abs, fondation="pieux", structure="monopieu")
                         met["f"].append(_quad(
                             met["v"], list(g + dia * signe), list(g - dia * signe),
                             list(col - dia * signe), list(col + dia * signe)))
-    return mod, met, cadre, longrines
+
+        # ------------------------------------------------- la charpente HOCH
+        # ⚠️ DANS SON PROPRE BLOC, et ce n'est pas qu'une commodite. Les tests
+        # de `met` classent ses faces par leur geometrie — un pieu est
+        # vertical, une panne horizontale, une diagonale ni l'un ni l'autre —
+        # et une charpente versee dans le meme bloc rend ce tri muet : le
+        # contreventement du portique y passait de 4 a 40 diagonales. Les deux
+        # familles portent le meme materiau mais restent deux objets.
+        # Voir les constantes de `montage` : pannes, traverses et diagonales de
+        # travee, relevees sur les references de Barbuise et du Vouhis.
+        bas = np.cross(long_vec, pente)
+        bas = bas / max(float(np.linalg.norm(bas)), 1e-9)
+        if bas[2] > 0:
+            bas = -bas
+        for j in range(1, M.NB_PANNES):
+            fr = j / M.NB_PANNES
+            _barre(charpente, b0 + pente * fr + bas * M.DESSOUS_PANNE,
+                   b1 + (h1 - b1) * fr + bas * M.DESSOUS_PANNE,
+                   M.SECTION_PANNE / 2)
+        pieds = [b0 + long_vec * ((k + 0.5) / nb) for k in range(nb)]
+        for pi in pieds:
+            _barre(charpente, pi + pente * 0.02 + bas * M.DESSOUS_TRAVERSE,
+                   pi + pente * 0.98 + bas * M.DESSOUS_TRAVERSE,
+                   M.SECTION_TRAVERSE / 2)
+        # une diagonale par travee et par file : du haut d'un poteau au pied du
+        # suivant. Les deux files se croisent en perspective, et c'est le X.
+        #
+        # ⚠️ RESERVEE AUX OMBRIERES. Pannes et traverses existent sur toute
+        # table fixe — ce sont les pannes et les arbaletriers qui portent les
+        # modules. La grande diagonale de travee, elle, vient des references
+        # HOCH, qui sont des OMBRIERES de 16 m de rampant ; une table de champ
+        # n'en porte pas. Montee sur Saint-Cyr (2V, 4,8 m de rampant), elle
+        # dessinait des croix de Saint-Andre entre des pieux qui n'en ont pas.
+        # Le seuil est celui du bipieu : au-dela de RAMPANT_OMBRIERE, la table
+        # change de famille.
+        if _rampant <= M.RAMPANT_OMBRIERE:
+            continue
+        for k in range(len(pieds) - 1):
+            for fr in fractions:
+                tete = pieds[k] + pente * fr - ep
+                sol_s = pieds[k + 1] + pente * fr
+                pied_s = np.array([sol_s[0], sol_s[1],
+                                   sol_abs(float(sol_s[0]), float(sol_s[1]))])
+                _barre(charpente, tete, pied_s, M.SECTION_DIAGONALE_TRAVEE / 2)
+    return mod, met, cadre, longrines, charpente
 
 
 def geometrie_cloture(scn, sol_abs, E0, N0, dmax=300.0, ouvertures=()):
@@ -1302,9 +1406,9 @@ def exporter(num, sortie, pose=None, scn=None, dossier=None):
         """Altitude relative, pour la nappe deja exprimee en coordonnees locales."""
         return float(mnt.altitude(E0 + x, N0 + y)) - z0
 
-    mod, met, cadre, longrines = geometrie_tables(
+    mod, met, cadre, longrines, charpente = geometrie_tables(
         scn, mnt, sol_abs, fondation=pose.get("fondation", "pieux"),
-        structure=pose.get("structure", "monopieu"))
+        structure=pose.get("structure"))
     cartes = {"v": [], "f": [], "uv": []}
     bois_haie = {"v": [], "f": []}
     # ⚠️ LA HAIE PAYSAGERE SE MONTE OU NE SE MONTE PAS, ET C'EST UNE DECISION.
@@ -1333,14 +1437,33 @@ def exporter(num, sortie, pose=None, scn=None, dossier=None):
     # Les polygones viennent en L93, le capteur travaille en local.
     from shapely.affinity import translate as _translate
     from shapely.ops import unary_union as _union
-    _durs = OT._polygones_durs(scn, E0, N0, portee)
+    _durs = OT._polygones_durs(scn, E0, N0, portee, sol=sol_abs)
     _trous = (_translate(_union(_durs), xoff=-E0, yoff=-N0) if _durs else None)
     sol = capteur_ombre(sol_rel, rayon=max(RAYON_SOL, portee), trous=_trous)
     # ⚠️ LE SOL DU SITE NE DOIT PAS RECOUVRIR LES SURFACES DURES : coplanaires
     # et au meme z, elles se battent pour chaque pixel. Voir `decouper_sol`.
     herbe = (sol_du_site(scn, sol_abs,
-                         durs=OT._polygones_durs(scn, E0, N0, portee))
+                         durs=OT._polygones_durs(scn, E0, N0, portee,
+                                                 sol=sol_abs))
              if veut_sol_site(pose) else None)
+    # ⚠️ LES PARCOURS AVICOLES SONT OPT-IN, et ils doivent le rester : un
+    # montage livre ne doit pas se mettre a porter des volieres parce qu'on a
+    # ajoute le module. La pose declare `"volieres": true`, ou un objet de
+    # reglages — `{"couche": "parcours", "filet": false, "densite": 0.08}`.
+    _vl = pose.get("volieres") if pose else None
+    _volieres = {k: {"v": [], "f": []} for k in
+                 ("bois", "grillage", "brise_vue", "filet", "volaille")}
+    if _vl:
+        import volieres as _VO
+        _reg = _vl if isinstance(_vl, dict) else {}
+        _volieres = _VO.geometrie(
+            scn, sol_abs, E0, N0, dmax=portee,
+            marge=float(_reg.get("marge", _VO.MARGE)),
+            durs=_union(_durs) if _durs else None,
+            couche=_reg.get("couche"),
+            filet=bool(_reg.get("filet", True)),
+            densite=float(_reg.get("densite", _VO.DENSITE)))
+
     # UNE ECHELLE, PAS UN ORNEMENT. Voir `geometrie_moutons`.
     moutons = (geometrie_moutons(scn, sol_abs, E0, N0, dmax=portee,
                                  nombre=int(pose.get("moutons", 0)),
@@ -1399,6 +1522,10 @@ def exporter(num, sortie, pose=None, scn=None, dossier=None):
               if longrines["f"] else []),
             {"materiau": "module", **local(mod)},
             {"materiau": "acier", **local(met)},
+            *([{"materiau": "acier", **local(charpente)}]
+              if charpente["f"] else []),
+            *[{"materiau": k, **local(v)} for k, v in _volieres.items()
+              if v["f"]],
             {"materiau": "cadre", **local(cadre)},
             {"materiau": "bois", **local(bois)},
             {"materiau": "grillage", **local(grillage)},

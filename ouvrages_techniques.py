@@ -155,6 +155,12 @@ TOL_PIVOT = 0.35
 #: Largeurs plausibles d'un portail, en metres.
 PORTAIL_MIN, PORTAIL_MAX = 2.0, 12.0
 
+#: Ecart admis, en metres, entre la cloture et le bout LIBRE d'une corde de
+#: portail qui deborde de son brin (Saint-Cyr : 1,38 m), et ecart angulaire
+#: admis avec ce brin. Un vantail ouvert s'ecarte de 3,4 m et part en travers.
+DEPASSEMENT_CORDE = 2.0
+PARALLELE_CORDE_DEG = 5.0
+
 #: Marge, en metres, sous la plus etroite largeur cotee. Un plan dessine a
 #: quelques centimetres pres ; a Saint-Cyr le poste ressort a 3,00 m pile pour
 #: 3 m cotes, et les bandes ecartees font 1,50 et 1,00 m — le seuil coupe au
@@ -391,6 +397,17 @@ def _cordes(scn, tol=TOL_PIVOT):
 
     bords = [LineString(anneau(c["pts"])) for c in lignes
              if len(anneau(c["pts"])) >= 2]
+    # ⚠️ UNE CORDE PEUT DEPASSER LE BOUT DE SON BRIN. Saint-Cyr IND07, portail
+    # nord-ouest : un bout a 0,009 m, l'autre a 1,38 m, parce que la corde
+    # deborde de 1,39 m la fin de son brin la ou l'enceinte decroche. Ecartee,
+    # elle disparaissait EN SILENCE — les autres portails ayant une corde, les
+    # pivots ne reprenaient pas la main. On l'accepte si elle est tenue par un
+    # bout, ecartee de moins de DEPASSEMENT_CORDE a l'autre, et DANS
+    # L'ALIGNEMENT du brin qui la tient : un vantail, lui, part en travers.
+    segs = []
+    for c in lignes:
+        pts = np.asarray(anneau(c["pts"]), float)
+        segs += [(pts[i], pts[i + 1]) for i in range(len(pts) - 1)]
     out = []
     for o in scn.lignes.get("portail", []):
         a = np.asarray(o["pts"], float)
@@ -399,11 +416,58 @@ def _cordes(scn, tol=TOL_PIVOT):
         L = math.hypot(*(a[1] - a[0]))
         if not (PORTAIL_MIN <= L <= PORTAIL_MAX):
             continue
-        if all(any(b.distance(Point(*p)) <= tol for b in bords) for p in a):
+        d = [min(b.distance(Point(*p)) for b in bords) for p in a]
+        ok = max(d) <= tol
+        if not ok and min(d) <= tol and max(d) <= DEPASSEMENT_CORDE:
+            p0 = a[int(np.argmin(d))]
+            s0, s1 = min(segs, key=lambda s: LineString(s).distance(Point(*p0)))
+            u, w = a[1] - a[0], s1 - s0
+            cosang = abs(float(u @ w)) / (np.linalg.norm(u) * np.linalg.norm(w))
+            ecart = math.degrees(math.acos(min(1.0, cosang)))
+            ok = ecart <= PARALLELE_CORDE_DEG
+            if ok:
+                print(f"  ⚠️ portail de {L:.2f} m lu malgre un bout a {max(d):.2f} m "
+                      f"de la cloture : corde dans l'alignement de son brin "
+                      f"({ecart:.1f} deg), qui s'arrete avant elle")
+        if ok:
             out.append((((a[0][0] + a[1][0]) / 2, (a[0][1] + a[1][1]) / 2),
                         math.degrees(math.atan2(a[1][0] - a[0][0],
                                                 a[1][1] - a[0][1])), L))
     return out
+
+
+#: Travers d'une ouverture de portail, en metres : la `LARGEUR_OUVERTURE` de
+#: `exporter_blender.geometrie_cloture`, de quoi couvrir le jeu de pose.
+TRAVERS_PORTAIL = 1.0
+
+
+def ouverture_portail(scn, centre, cap, L, portails_montes=True):
+    """L'ouverture que la clôture laisse a un portail : (est, nord, demi, cap[, travers]).
+
+    `demi` degage les deux montants (L/2 + 0,20), ou une longueur de vantail de
+    chaque cote quand le portail n'est pas monte et que ses vantaux sont
+    rabattus le long de la clôture (L + 0,20). Voir `ouvrages`.
+
+    ⚠️ ET SI LA CORDE DEBORDE SON BRIN, L'OUVERTURE S'ELARGIT D'AUTANT EN
+    TRAVERS. Saint-Cyr IND07, portail nord-ouest : la corde depasse de 1,39 m
+    la fin de son brin, et au-dela du decroche l'enceinte repart 1,6 m plus a
+    l'ouest, LE LONG du dernier 1,4 m du portail. Avec un travers de 1,0 m, un
+    piquet de ce bout restait plante devant le vantail, au milieu de l'entree.
+    Un portail bien trace — ses deux bouts sur la clôture — garde le travers
+    etroit : un brin voisin a 1,5 m doit rester (Auzainvilliers n°6).
+    """
+    E, N = centre
+    demi = (L + 0.20) if not portails_montes else (L / 2 + 0.20)
+    from shapely.geometry import LineString, Point
+    bords = [LineString(anneau(c["pts"])) for c in (scn.lignes.get("cloture") or [])
+             if len(anneau(c["pts"])) >= 2]
+    if bords:
+        s, c = math.sin(math.radians(cap)), math.cos(math.radians(cap))
+        bouts = ((E - s * L / 2, N - c * L / 2), (E + s * L / 2, N + c * L / 2))
+        debord = max(min(b.distance(Point(*p)) for b in bords) for p in bouts)
+        if debord > TOL_PIVOT:
+            return (E, N, demi, cap, TRAVERS_PORTAIL + debord)
+    return (E, N, demi, cap)
 
 
 def portails(scn, verbose=False):
@@ -682,12 +746,49 @@ def apparier_rives(polys):
     return out
 
 
-def _polygones_durs(scn, E0, N0, dmax):
-    """Polygones des surfaces dures A CREER, dans la portee."""
+def _polygones_durs(scn, E0, N0, dmax, sol=None):
+    """Polygones des surfaces dures A CREER, dans la portee.
+
+    ⚠️ ET LA PLATEFORME D'UNE CITERNE EN EST UNE, DES QUE LE TERRAIN L'EXIGE.
+    La couche SDIS ecarte la bache des surfaces dures — « la bache est un
+    volume » — et c'est vrai du volume. Ce n'est pas vrai de la plateforme
+    nivelee qu'on lui construit sous une pente : le terrain naturel n'existe
+    plus dessous. Laissee hors des trous, elle se fait traverser par le capteur
+    d'ombre du cote amont et laisse un vide du cote aval, et la bache « semble
+    leviter au dessus du sol » — releve du 27/10/2026 a Saint-Hilaire, ou le
+    terrain tombe de 0,80 m sous l'empreinte.
+
+    `sol` est la fonction d'altitude du terrain naturel. Sans elle, aucune
+    plateforme n'est calculee et le comportement ne change pas.
+    """
     from shapely.geometry import Polygon
     from shapely.ops import unary_union
 
     out, souples = [], []
+    if sol is not None:
+        import exporter_equipements as _EE
+        for o in scn.lignes.get("sdis", []):
+            couche = _sans_accents(str(o.get("couche", ""))).lower()
+            if "aspiration" in couche or "aire" in couche:
+                continue
+            rect = rectangle_mini(o["pts"])
+            if rect is None:
+                continue
+            (E, N), ang, L, l = rect
+            if math.hypot(E - E0, N - N0) > dmax:
+                continue
+            geo = {"c": dict(centre=(E, N), angle=ang, L=L, l=l)}
+            niv = _EE.niveau_plateforme(geo, (L, l), 2.0, sol, "c")
+            if niv is None:
+                continue
+            #: MEME MARGE RABOTEE QUE LA GEOMETRIE, sinon le trou deborde la
+            #: dalle et laisse un vide le long de la cloture.
+            mg = _EE.marge_admissible((E, N), ang, (L, l), 2.0, niv, sol,
+                                      enceinte(scn))
+            toe = _EE.contour_plateforme((E, N), ang, (L, l), mg, niv, sol)
+            p = Polygon(toe).buffer(0)
+            if p.is_valid and p.area > 0.5:
+                out.append(p)
     for o in englobants(scn) + aires_de_citerne(scn):
         a = anneau(o["pts"])
         c = a.mean(axis=0)
@@ -1037,6 +1138,44 @@ def _distance_au_bord(u, sommets, oeil=None, f_px=None):
     return (1.0 - np.clip(d / large, 0.0, 1.0)).round(4).tolist()
 
 
+#: Categories du contrat qui portent une voie carrossable. Un raccord pompier
+#: s'y branche ; une haie ou une cloture, non.
+VOIES = ("piste", "acces", "voirie")
+
+
+def enceinte(scn):
+    """Le polygone de cloture, ou None. Sert de LIMITE aux terrassements."""
+    from shapely.geometry import Polygon
+    lots = scn.lignes.get("cloture") or []
+    if not lots:
+        return None
+    p = Polygon(np.asarray(lots[0]["pts"], float)[:, :2]).buffer(0)
+    return p if (not p.is_empty and p.area > 1.0) else None
+
+
+def voie_la_plus_proche(scn, E, N, cats=VOIES):
+    """Point de voie engin le plus proche de (E, N), ou None s'il n'y en a pas.
+
+    ⚠️ CE N'EST PAS UN DETAIL D'HABILLAGE. Le raccord pompier d'une citerne
+    etait pose du cote qui REGARDE L'OBSERVATEUR, pour qu'on le voie. A
+    Saint-Hilaire la piste passe de l'autre cote pour les deux citernes du
+    projet, et le raccord se retrouvait coince entre la bache et la cloture :
+    « la il est cote cloture donc inaccessible » — chef de projet, 25/10/2026.
+    Un raccord donne sur la voie engin par construction, qu'on le voie ou non.
+    """
+    best, d2 = None, math.inf
+    for cat in cats:
+        for p in scn.lignes.get(cat, []) or []:
+            pts = np.asarray(p["pts"], float)[:, :2]
+            if not len(pts):
+                continue
+            k = int(np.argmin((pts[:, 0] - E) ** 2 + (pts[:, 1] - N) ** 2))
+            d = float((pts[k, 0] - E) ** 2 + (pts[k, 1] - N) ** 2)
+            if d < d2:
+                best, d2 = (float(pts[k, 0]), float(pts[k, 1])), d
+    return best
+
+
 def surfaces(scn, sol_abs, E0, N0, dmax=400.0, verbose=True, f_px=None):
     """Les surfaces dures du plan, UNIES puis maillees. Rend un bloc, ou None.
 
@@ -1159,8 +1298,8 @@ def ouvrages(scn, sol_abs, E0, N0, parametres=None, dmax=400.0, verbose=True,
         # lisait comme une bande beige entre le montant et les barreaux. On
         # degage donc une longueur de vantail de chaque cote — soit L au lieu
         # de L/2 — quand le vantail n'est pas monte.
-        demi = (L + 0.20) if not portails_montes else (L / 2 + 0.20)
-        ouvertures.append((E, N, demi, ang))
+        # La demi-longueur et, s'il le faut, le travers : `ouverture_portail`.
+        ouvertures.append(ouverture_portail(scn, (E, N), ang, L, portails_montes))
         compte["portail" if portails_montes else "ouverture sans vantail"] = (
             compte.get("portail" if portails_montes else
                        "ouverture sans vantail", 0) + 1)
@@ -1343,22 +1482,35 @@ def ouvrages(scn, sol_abs, E0, N0, parametres=None, dmax=400.0, verbose=True,
                     continue
                 g = _cotes(parametres, "citerne", GABARITS["citerne"], mesure)
                 geo = {"c": dict(centre=(E, N), angle=ang, L=g["L"], l=g["l"])}
-                # LA PLATEFORME DE LA CITERNE EST ECARTEE : le plan n'en
-                # dessine pas, et l'emprise de la bache ne repose qu'a 6 % sur
-                # les surfaces dures — elle est posee sur l'herbe.
-                pvc, _plat = EE.geometrie_citerne(geo, z, cote=(g["L"], g["l"]),
-                                                  haut=g["h"], cle="c")
+                # ⚠️ LA PLATEFORME NE SE MONTE QUE SI LE TERRAIN L'EXIGE.
+                # Elle etait ECARTEE sans condition — « le plan n'en dessine
+                # pas, et l'emprise de la bache ne repose qu'a 6 % sur les
+                # surfaces dures ». C'est vrai d'un site plat. Sous une pente,
+                # la bache est plate et le capteur d'ombre suit le MNT : elle
+                # sort a demi enterree d'un cote, flottante de l'autre. A
+                # Saint-Hilaire le terrain tombe de 0,80 m sous une empreinte
+                # de 8,1 x 7,4 m. `niveau_plateforme` rend None en dessous de
+                # 0,25 m de denivele, et les sites plats ne bougent pas.
+                pvc, plat = EE.geometrie_citerne(geo, z, cote=(g["L"], g["l"]),
+                                                 haut=g["h"], cle="c",
+                                                 sol=sol_abs,
+                                                 limite=enceinte(scn))
                 fusion("pvc", pvc)
+                if EE.niveau_plateforme(geo, (g["L"], g["l"]), 2.0,
+                                        sol_abs, "c") is not None:
+                    fusion("grave", plat)
                 # ⚠️ ET SES ACCESSOIRES. `accessoires_citerne` existait depuis
                 # la planche PC5 — col de cygne du trop-plein, trappe de visite
                 # boulonnee, raccord pompier rouge et ses deux plaques — mais
                 # n'etait appele que par la scene de catalogue. Monte par cette
                 # voie-ci, la bache sortait NUE : un pain vert lisse, que le
-                # chef de projet a releve sur Lihons. L'oeil sert a choisir le
-                # flanc ou poser le raccord, pour qu'il regarde l'observateur.
+                # chef de projet a releve sur Lihons. Le raccord se pose du
+                # cote de la VOIE ENGIN ; l'oeil n'est qu'un repli quand le
+                # plan n'en porte aucune (voir `voie_la_plus_proche`).
                 acc_a, acc_p, acc_q = EE.accessoires_citerne(
                     geo, z, cote=(g["L"], g["l"]), haut=g["h"], cle="c",
-                    oeil=(E0, N0))
+                    acces=voie_la_plus_proche(scn, E, N), oeil=(E0, N0),
+                    sol=sol_abs)
                 fusion("acier", acc_a)
                 fusion("pompier", acc_p)
                 fusion("plaque", acc_q)

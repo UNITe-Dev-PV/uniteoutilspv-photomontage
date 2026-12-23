@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Efface la végétation vouée au défrichement, en prolongeant le ciel.
+"""Efface ce qui ne sera plus là : la végétation défrichée, l'existant démoli.
 
 POURQUOI CETTE OPÉRATION EXISTE
 -------------------------------
@@ -19,8 +19,18 @@ contient pas : cette végétation est précisément ce qui le cache.
 
 Au-dessus de la silhouette il y a du CIEL, et un ciel est un dégradé lisse
 qu'on prolonge sans rien inventer — c'est de l'extrapolation, pas de la
-création. C'est le seul cas où l'effacement est honnête, et c'est celui qu'on
-traite ici.
+création.
+
+L'EFFACEMENT EST HONNÊTE QUAND LE FOND EST DÉJÀ DANS LA PHOTO, et le ciel n'en
+est que le premier cas. Le second est l'EXISTANT À DÉMOLIR dans l'emprise : un
+poteau de clôture, une serre, un rang de pépinière se détachent sur l'herbe du
+site, et cette herbe est tout autour d'eux. `effacer_sur_herbe` la prolonge
+comme `defricher_pixel` prolonge le ciel. Ce qui reste malhonnête est le même
+dans les deux cas : effacer une masse DERRIÈRE laquelle la photo ne montre
+rien — un bâtiment de dix mètres, un boisement qui cache un versant.
+
+Les deux fonctions rapportent donc la surface réécrite, pour qu'on sache ce
+qu'on signe.
 
 LA LIMITE EST À DIRE, PAS À MASQUER : là où un boisement HORS emprise affleure
 derrière la végétation à défricher, le prolonger en ciel l'efface aussi. Rien
@@ -494,3 +504,175 @@ def prolonger_ciel(a, sil, bas, appui=APPUI, lissage=LISSAGE, fondu=FONDU,
         print(f"  prolongement du ciel : {int(utiles.sum())} colonnes, "
               f"{ecrits} px reecrits ({ecrits / (H * W):.1%} de l'image)")
     return out.astype(np.uint8), ecrits
+
+
+# ------------------------------------------- l'existant à démolir, sur l'herbe
+
+#: Échelles de recherche du fond d'HERBE, en pixels. Entre deux fils, l'herbe
+#: est à trois pixels ; derrière un poteau, il faut aller à trente.
+ECHELLES_HERBE = (3, 8, 20, 50, 120, 300)
+
+#: Le fond d'herbe se cherche LARGE et PRÈS : une prairie vue en perspective
+#: change vite avec la ligne — grain et teinte suivent la distance — et
+#: lentement avec la colonne. Même raison que l'anisotropie du ciel, pente
+#: inversée, donc valeur plus faible.
+ANISOTROPIE_HERBE = 3.0
+
+PAS_HERBE = 2
+
+#: Appui exigé d'une échelle pour qu'elle réponde. ⚠️ VALEURS PROPRES À
+#: L'HERBE, et non celles du ciel : les deux grandeurs portent le même nom mais
+#: pas le même réglage, et réutiliser celles du ciel couplait en douce deux
+#: comportements sans rapport — un réglage du défrichement aurait déplacé
+#: l'effacement sur herbe. Plus haut que pour le ciel parce qu'une prairie a du
+#: grain : une trace de support y donne une valeur bruitée, pas une moyenne.
+APPUI_MIN_HERBE, APPUI_PLEIN_HERBE = 0.08, 0.25
+
+#: Écart au fond d'herbe, en niveaux, au-delà duquel un pixel n'est plus du sol.
+SEUIL_HERBE = 26.0
+
+#: Écart à la médiane de ligne (ou de colonne) retenu pour l'étage de FORME.
+SEUIL_FORME = 14.0
+
+#: Longueur minimale d'un trait, en pixels, et largeur de la médiane.
+LONGUEUR_TRAIT, MEDIANE_TRAIT = 7, 41
+
+
+def est_herbe(a, marge_vert=6.0):
+    """Pixels qui sont du couvert au sol : verts, et ni noirs ni brûlants."""
+    a = np.asarray(a, dtype=float)
+    vert = a[..., 1] - 0.5 * (a[..., 0] + a[..., 2])
+    lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+    return (vert > marge_vert) & (lum > 25.0) & (lum < 215.0)
+
+
+def suspect_forme(lum, seuil=SEUIL_FORME, longueur=LONGUEUR_TRAIT,
+                  mediane=MEDIANE_TRAIT):
+    """Ce qui est LONG DEVANT SA LARGEUR : un piquet, un câble, une lisse.
+
+    ⚠️ LA TEINTE NE TRIE RIEN ICI, ET C'EST LA LEÇON. Un poteau de clôture
+    photographié à quarante mètres dans une prairie n'est pas gris : il est
+    vert sombre, parce qu'il est devant de l'herbe et qu'il en prend le rebond.
+    Mesure du 23/10/2026, Saint-Hilaire vue SV_Sud : 93,7 % des pixels de la
+    zone où survivait la clôture de la pépinière passaient le test `est_herbe`.
+    L'écart au fond n'y dépassait le seuil que sur 11 % — et pour cause, le
+    fond était construit sur un support qui CONTENAIT les poteaux.
+
+    On reprend donc le tri de `masque_avant_plan.traits_verticaux` : « c'est la
+    forme qui trie, pas l'amplitude ». Médiane le long des lignes — elle efface
+    ce qui est mince et vertical, elle garde la lente variation de la prairie —
+    puis ouverture par un élément ALLONGÉ DANS LE SENS DE L'OBJET, qui ne
+    laisse passer que ce qui tient sur sept pixels de suite. Le grain de
+    l'herbe, lui, est isotrope et court. Idem en colonnes pour les lisses.
+
+    Séparation mesurée (seuil 14) : prairie nue 4,3 % de pixels retenus, bande
+    de clôture 24,6 % — un rapport de six.
+
+    ⚠️ ET UN FAUX POSITIF NE COÛTE PRESQUE RIEN, ce qui change le réglage. On
+    remplace le pixel par l'herbe de ses voisins, qui est déjà ce qu'il est :
+    une erreur lisse un peu de grain. C'est tout l'inverse d'un masque de
+    premier plan, où un faux positif efface un arbre. D'où un seuil choisi
+    généreux, du côté qui efface trop plutôt que pas assez.
+    """
+    lum = np.asarray(lum, dtype=float)
+    fv = ndimage.median_filter(lum, size=(1, mediane))
+    fh = ndimage.median_filter(lum, size=(mediane, 1))
+    sv = ndimage.binary_opening(np.abs(lum - fv) > seuil,
+                                np.ones((longueur, 1), bool))
+    sh = ndimage.binary_opening(np.abs(lum - fh) > seuil,
+                                np.ones((1, longueur), bool))
+    return sv | sh
+
+
+def _fond_herbe(a, support, echelles=ECHELLES_HERBE, pas=PAS_HERBE):
+    """L'herbe voisine, étalée sur ce qu'on efface.
+
+    Même convolution normalisée multi-échelle que `_fond_ciel`, sans le test de
+    bleu : le support est donné par l'appelant, qui sait ce qui est du sol.
+    """
+    a = np.asarray(a, dtype=float)
+    H, W = a.shape[:2]
+    m = np.asarray(support, bool).astype(float)
+    nH, nW = -(-H // pas), -(-W // pas)
+    pad = ((0, nH * pas - H), (0, nW * pas - W))
+    mp = np.pad(m, pad).reshape(nH, pas, nW, pas).sum(axis=(1, 3))
+    ap = np.stack([np.pad(a[..., c] * m, pad).reshape(nH, pas, nW, pas).sum(axis=(1, 3))
+                   for c in range(a.shape[2])], axis=-1)
+    petit = np.where(mp[..., None] > 0, ap / np.maximum(mp[..., None], 1e-9), 0.0)
+    poids = (mp > 0).astype(float)
+
+    fond = np.zeros_like(petit)
+    reste = np.ones((nH, nW), float)
+    for s in echelles:
+        sy = max(1.0, s / pas / ANISOTROPIE_HERBE)
+        sx = max(1.0, s / pas)
+        num = ndimage.gaussian_filter(petit * poids[..., None], (sy, sx, 0))
+        den = ndimage.gaussian_filter(poids, (sy, sx))
+        part = np.minimum(np.clip((den - APPUI_MIN_HERBE) / APPUI_PLEIN_HERBE, 0.0, 1.0), reste)
+        fond += np.where(den[..., None] > 1e-9,
+                         num / np.maximum(den[..., None], 1e-9), 0.0) * part[..., None]
+        reste -= part
+        if reste.max() < 1e-3:
+            break
+    if reste.max() > 1e-3:
+        moy = (petit * poids[..., None]).sum(axis=(0, 1)) / max(poids.sum(), 1e-9)
+        fond += reste[..., None] * moy[None, None, :]
+    gros = np.repeat(np.repeat(fond, pas, axis=0), pas, axis=1)[:H, :W]
+    return ndimage.gaussian_filter(gros, (1.0, 1.0, 0))
+
+
+def effacer_sur_herbe(a, zone, seuil=SEUIL_HERBE, adouci=1.4, verbose=True):
+    """Remplace, dans `zone`, l'existant à démolir par l'herbe du site.
+
+    À QUOI CELA SERT, ET POURQUOI LE SOL PEINT NE SUFFIT PAS. Une emprise
+    clôturée est remise en herbe par le projet : `montage.peindre_sol` l'en
+    recouvre. Mais il peint le SOL, en passant par `_teinte_sol`, qui garde la
+    texture de la photo pour que l'herbe ne soit pas un aplat. Un poteau, une
+    serre ou un rang de pépinière y sont alors repeints en herbe DE LEUR PROPRE
+    LUMINANCE : ils survivent en taches sombres à leur forme. Relevé le
+    23/10/2026 sur Saint-Hilaire SV_Sud — poteaux, jambe de force et cadre de
+    portail lisibles sur toute la moitié droite du cadre, À TRAVERS l'herbe
+    peinte. On efface donc AVANT de peindre.
+
+    `zone` est l'emprise vue dans l'image, bornée en distance par l'appelant :
+    au-delà d'une centaine de mètres un pixel porte des dizaines de mètres, la
+    bande sous l'horizon mêle l'emprise et le lointain qui la borde, et y
+    effacer des « traits » rognerait la lisière réelle, qui reste.
+
+    Rend (image, pixels réécrits, aire de la plus grosse masse d'un tenant).
+    """
+    a = np.asarray(a, dtype=float)
+    zone = np.asarray(zone, bool)
+
+    # ⚠️ LE SUPPORT DOIT EXCLURE CE QU'ON EFFACE, SINON LE FOND L'ABSORBE.
+    # Première version : support = « c'est de l'herbe », fond construit dessus,
+    # puis écart au fond. Comme un poteau lointain passe pour de l'herbe, il
+    # entrait dans le support, le fond local s'assombrissait à son endroit, et
+    # l'écart tombait sous le seuil — l'effacement ne le voyait plus. Le tri
+    # par la FORME sert donc deux fois : à retirer les traits du support, puis
+    # à les désigner.
+    forme = ndimage.binary_dilation(zone & suspect_forme(a.mean(axis=2)),
+                                    np.ones((3, 3), bool))
+    support = zone & est_herbe(a) & ~forme
+    if support.sum() < 400:
+        if verbose:
+            print("  effacement sur herbe : pas assez de sol lisible dans l'emprise")
+        return a.astype(np.uint8), 0, 0
+    fond = _fond_herbe(a, support)
+    ecart = np.abs(a - fond).max(axis=2)
+    poids = np.where(zone, np.clip((ecart - seuil / 2) / seuil, 0.0, 1.0), 0.0)
+    poids = np.maximum(poids, forme.astype(float))
+    poids = ndimage.gaussian_filter(poids, adouci)
+    out = np.clip(poids[..., None] * fond + (1 - poids[..., None]) * a, 0, 255)
+
+    touche = poids > 0.5
+    lab, n = ndimage.label(touche)
+    aires = np.bincount(lab.ravel())[1:] if n else np.array([0])
+    if verbose:
+        pur = ecart[support]
+        print(f"  effacement sur herbe : {int(touche.sum())} px réécrits à plus "
+              f"de moitié ({touche.sum() / a[..., 0].size:.1%} de l'image), "
+              f"{n} masse(s), la plus grosse {int(aires.max())} px ; sur du sol "
+              f"lisible l'écart médian vaut {np.median(pur):.1f} niveau(x), soit "
+              f"{100 * (pur > seuil).mean():.0f} % au dessus du seuil de {seuil:.0f}")
+    return out.astype(np.uint8), int(touche.sum()), int(aires.max())

@@ -56,7 +56,8 @@ def _mat(nom, base, rugosite, metal=0.0, transmission=0.0, specular=0.5):
     return m
 
 
-def _mat_herbe(base, rugosite=0.94, opacite=OPACITE_HERBE):
+def _mat_herbe(base, rugosite=0.94, opacite=OPACITE_HERBE,
+               contraste=1.0, detail=3.0):
     """Herbe rase du site, avec un grain — un aplat se lit comme une peinture.
 
     Le materiau plat convenait a Gannay, ou le sol du site ne servait qu'a
@@ -88,7 +89,7 @@ def _mat_herbe(base, rugosite=0.94, opacite=OPACITE_HERBE):
     coord = nt.nodes.new("ShaderNodeTexCoord")
     fin = nt.nodes.new("ShaderNodeTexNoise")
     fin.inputs["Scale"].default_value = 11.0        # ~ 9 cm
-    fin.inputs["Detail"].default_value = 3.0
+    fin.inputs["Detail"].default_value = detail
     large = nt.nodes.new("ShaderNodeTexNoise")
     large.inputs["Scale"].default_value = 0.8       # ~ 1,2 m
     large.inputs["Detail"].default_value = 2.0
@@ -110,8 +111,14 @@ def _mat_herbe(base, rugosite=0.94, opacite=OPACITE_HERBE):
     # sur 255 — un aplat. A 0,44-0,56 elle en rend 11 a 16, ce qui se lit.
     rampe.color_ramp.elements[0].position = 0.44
     rampe.color_ramp.elements[1].position = 0.56
-    clair = [min(1.0, _srgb_lin(c) * 1.28) for c in base]
-    sombre = [_srgb_lin(c) * 0.74 for c in base]
+    #: ⚠️ LE GRAIN D'UNE PRAIRIE N'EST PAS CELUI D'UNE TERRE BATTUE. A
+    #: `contraste` = 1 la nappe rend 26,5 d'ecart-type ; le chemin de terre de
+    #: La Bruère en rend 58,5 dans la photo, et le chef de projet a lu la
+    #: difference d'un mot : « on dirait du lino ». Le reglage ne change pas
+    #: l'echelle du bruit — elle est juste, touffe a 9 cm et trace de passage a
+    #: 1,2 m — mais l'ECART entre le clair et le sombre qu'il pilote.
+    clair = [min(1.0, _srgb_lin(c) * (1.0 + 0.28 * contraste)) for c in base]
+    sombre = [_srgb_lin(c) * max(0.05, 1.0 - 0.26 * contraste) for c in base]
     rampe.color_ramp.elements[0].color = (*sombre, 1.0)
     rampe.color_ramp.elements[1].color = (*clair, 1.0)
     nt.links.new(melange.outputs["Color"], rampe.inputs["Fac"])
@@ -119,7 +126,8 @@ def _mat_herbe(base, rugosite=0.94, opacite=OPACITE_HERBE):
     return m
 
 
-def _module_deux_faces(base, rugosite, specular, dos, dos_rugosite=0.62):
+def _module_deux_faces(base, rugosite, specular, dos, dos_rugosite=0.80,
+                       dos_specular=0.06):
     """Un module a DEUX faces, et le materiau n'en decrivait qu'une.
 
     ⚠️ CE QUE SAINT-CYR A REVELE. Le calage du verre a ete fait sur une vue a
@@ -133,10 +141,25 @@ def _module_deux_faces(base, rugosite, specular, dos, dos_rugosite=0.62):
     au-dessous du plus sombre des trente-sept photomontages livres de la banque
     de references (0,089, mediane 0,266). Le chef de projet l'a vu a l'oeil.
 
-    Le dos d'un module n'est pas du verre : c'est un film polymere clair tendu
-    dans un cadre d'aluminium. On le decrit donc pour ce qu'il est, et on
-    bascule sur la NORMALE GEOMETRIQUE — ce qui vaut pour toutes les vues, sans
-    seuil ni reglage par site.
+    On bascule donc sur la NORMALE GEOMETRIQUE — ce qui vaut pour toutes les
+    vues, sans seuil ni reglage par site.
+
+    ⚠️ ET LE DOS N'EST PLUS UN FILM CLAIR : ON EST EN BIFACIAL. Consigne du
+    chef de projet du 21/10/2026, valable pour TOUS les projets UNITe : « on
+    est en bifacial (a generaliser d'ailleurs), donc il faut quand meme qu'ils
+    apparaissent un peu bleu fonce meme par derriere ». Un module bifacial n'a
+    pas de film polymere : il a du VERRE des deux cotes, et les cellules se
+    voient au travers. Le dos reste donc sombre et bleute, et il prend les
+    memes parametres optiques que la face avant — c'est la meme matiere.
+
+    ⚠️ CE QUE LE FILM CLAIR COUTAIT. A Saint-Hilaire la camera voit le dos des
+    cinq rangees (angle visee/normale 102 deg) et par DESSOUS : un film clair
+    y renvoyait l'hemisphere bas, c'est-a-dire la prairie. Les tables sont
+    sorties VERTES et se fondaient dans le pre.
+
+    ⚠️ ON NE REPREND PAS LES MONTAGES DEJA LIVRES. Sarnois, Lihons, Bray,
+    Boisne et La Bruere ont ete rendus avec `module_dos` a (206, 206, 201) et
+    restent tels quels : consigne explicite.
     """
     m = bpy.data.materials.new("module")
     m.use_nodes = True
@@ -151,7 +174,7 @@ def _module_deux_faces(base, rugosite, specular, dos, dos_rugosite=0.62):
     arriere.inputs["Base Color"].default_value = (*[_srgb_lin(c) for c in dos], 1.0)
     arriere.inputs["Roughness"].default_value = dos_rugosite
     if "Specular IOR Level" in arriere.inputs:
-        arriere.inputs["Specular IOR Level"].default_value = 0.20
+        arriere.inputs["Specular IOR Level"].default_value = dos_specular
 
     geo = nt.nodes.new("ShaderNodeNewGeometry")
     mix = nt.nodes.new("ShaderNodeMixShader")
@@ -207,7 +230,7 @@ def _brumer_materiau(m, air):
     return True
 
 
-def _grillage(maille=(0.20, 0.05), fil=0.0045, metallique=0.25,
+def _grillage(maille=(0.08, 0.08), fil=0.003, metallique=0.25,
               reglage_couleur=(112, 116, 110)):
     """Grillage rigide : opaque sur les fils, transparent entre eux.
 
@@ -215,14 +238,31 @@ def _grillage(maille=(0.20, 0.05), fil=0.0045, metallique=0.25,
     cadre. La maille se dessine par l'alpha, a partir d'UV exprimes en metres :
     modulo la maille, on est sur un fil si on est a moins d'un diametre du bord.
 
-    ⚠️ LA MAILLE EST RECTANGULAIRE, 200 x 50 mm. Un panneau rigide de parc
-    photovoltaique n'est pas un carre de 200 : ses fils horizontaux sont tous
-    les 50 mm. La difference n'est pas cosmetique — elle fait la part de pixels
-    couverts, donc la VISIBILITE de la cloture. A 200 x 200 avec un fil de
-    6 mm, la maille ne couvre que 6 % : vue de face a dix metres elle
-    disparait, et le chef de projet a signale « il n'y a plus de grillage du
-    tout a cet endroit ». A 200 x 50 avec 4,5 mm elle en couvre 11 %, soit un
-    voile gris qu'on voit.
+    ⚠️ LA MAILLE EST CARREE, 80 x 80 mm, FIL 3 mm. C'est un GRILLAGE A
+    MOUTON, et c'est ce qu'UNITe pose : « tous nos projets sont en grillage a
+    mouton » — chef de projet, 20/10/2026. Les notices le disaient deja sans le
+    nommer : a La Bruère, « cloture grillagee de 2 m assurant la contention du
+    troupeau ». Un projet qui poserait autre chose le declare dans sa pose :
+    `materiaux: {"maille": [0.20, 0.05], "fil": 0.0045}` pour un panneau
+    rigide.
+
+    CE QUI COMPTE N'EST PAS LA FORME DE LA MAILLE MAIS SA COUVERTURE, parce
+    qu'elle fait la part de pixels peints, donc la VISIBILITE de la cloture.
+    Elle vaut `1 - (1 - fil/mx)(1 - fil/my)` — la bande peinte fait UN fil de
+    large, pas deux, l'alpha venant d'un WRAP puis d'un LESS_THAN.
+
+        200 x  50, fil 4,5   11 %   l'ancien defaut, un panneau rigide de parc
+        200 x 200, fil 6,0    6 %   « il n'y a plus de grillage du tout a cet
+                                    endroit », releve du chef de projet
+         80 x  80, fil 3,0    7 %   le defaut actuel
+
+    ⚠️ SEPT POUR CENT, C'EST MOINS QUE LES ONZE D'AVANT, et il faut savoir
+    pourquoi on l'accepte. Les six pour cent qui avaient fait disparaitre la
+    cloture venaient d'une maille de 200 : deux fils par metre, un motif que
+    l'oeil ne reconstitue pas de loin. A 80 mm il y en a douze, et un motif
+    dense se lit a couverture egale. Si une vue lointaine redonnait une
+    cloture trop pale, c'est le FIL qu'il faut epaissir dans sa pose, pas la
+    maille : a 4,5 mm le 80 x 80 couvre 11 %, comme l'ancien defaut.
 
     ⚠️ LE FIL EST GRIS MOYEN, PAS GRIS CLAIR. Un fil de 6 mm a sept metres fait
     UN DEMI-PIXEL : il ne se dessine pas, il se moyenne. Ce qui decide alors de
@@ -291,16 +331,29 @@ def materiaux(reglages=None):
     # de l'angle d'incidence, calee sur des references dont on connaitrait la
     # geometrie de prise de vue — ce que le references.csv ne donne pas.
     #
-    # LE DOS, lui, n'est pas du verre : film polymere clair dans un cadre
-    # d'aluminium. Voir `_module_deux_faces` — c'est ce qui manquait, et non un
-    # reglage a pousser.
+    # LE DOS, lui, est du VERRE SUR CELLULES depuis le passage en bifacial
+    # (21/10/2026) : il part de la meme famille bleu nuit que l'avant. Voir
+    # `_module_deux_faces` — c'est l'existence des deux faces qui manquait, et
+    # non un reglage a pousser.
     r = dict(module_rugosite=0.80, module_specular=0.06,
-             # ⚠️ LE DOS D'UN MODULE DE CENTRALE EST BLANC. C'est un film
-             # polymere clair — Tedlar ou PET — et non un gris moyen : les
-             # modules « tout noir » a dos noir sont un produit de toiture
-             # residentielle, pas de centrale au sol. Mesure : a 146 les tables
-             # de Saint-Cyr restaient a 0,167 du ciel pour une mediane de
-             # reference a 0,266.
+             # ⚠️ LE DOS D'UN MODULE BIFACIAL EST DU VERRE SUR CELLULES.
+             # Tous les projets UNITe sont en bifacial (consigne du 21/10/2026)
+             # : il n'y a pas de film polymere a l'arriere, on voit les
+             # cellules au travers de la vitre arriere. Le dos part donc de la
+             # meme famille que la face avant — bleu nuit — un peu plus clair
+             # et moins sature, parce que les rubans de connexion et les
+             # intervalles entre cellules laissent passer le fond de ciel.
+             # ⚠️ LA VALEUR PRECEDENTE ETAIT (206, 206, 201), un film clair.
+             # Elle valait en monofacial et elle a ete calee a Saint-Cyr ; les
+             # montages livres avec restent tels quels. En bifacial elle fait
+             # du dos un reflecteur diffus de l'hemisphere BAS : a
+             # Saint-Hilaire, ou l'on voit les tables par dessous, les modules
+             # renvoyaient le vert de la prairie et le chef de projet les a lus
+             # comme « beaucoup trop verts ».
+             # ⚠️ ET LA BASE EST SURBLEUTEE POUR LES MEMES RAISONS QUE L'AVANT.
+             # Voir plus bas : un point de base ne vaut que 0,19 point rendu et
+             # le reste est additif. On part donc de la base avant, eclaircie
+             # d'une vingtaine de points et legerement desaturee.
              # ⚠️ ET LA FACE AVANT EST BLEUTEE, PAS KAKI. (84, 74, 44) porte
              # quarante points de plus dans le rouge que dans le bleu : rendue
              # sous un ciel d'octobre, la nappe sortait a (64, 66, 48) et le
@@ -343,7 +396,61 @@ def materiaux(reglages=None):
              # huit : la nappe est passee de (69, 81, 94) a (69, 81, 75), soit
              # de 211 deg a 153 deg — du VERT, c'est-a-dire le defaut qu'on
              # venait de corriger. On s'arrete a mi-chemin.
-             module_base=(58, 68, 102), module_dos=(206, 206, 201),
+             # ⚠️ MESURE DU 21/10/2026, Saint-Hilaire P02. Une base a
+             # (76, 84, 116) — la teinte « plausible » d'un verre arriere —
+             # est sortie au montage a (38, 45, 32) : VERTE. Le rapport par
+             # canal vaut (0,50 / 0,54 / 0,28) : l'eclairage du dos n'est pas
+             # le ciel, c'est le REBOND DE LA PRAIRIE, mesuree ici a
+             # (86, 100, 23), qui n'a presque pas de bleu. Il mange donc les
+             # deux tiers du bleu de la base et n'en retire que la moitie au
+             # rouge. Pour viser un rendu de (36, 41, 48) il faut partir de
+             # (72, 76, 171) — comme pour la face avant, la base n'est pas une
+             # couleur mais la COMPENSATION de ce que l'eclairage retire.
+             # ⚠️ ET LA COULEUR DE BASE NE PEUT PAS RATTRAPER CA. Deuxieme
+             # mesure : passer le bleu de base de 116 a 171 — cinquante-cinq
+             # points — n'a deplace le bleu RENDU que de 31,8 a 36,1. Pente
+             # 0,078 par point : il faudrait une base a 325 pour atteindre 48,
+             # ce qui n'existe pas. Le terme dominant est ADDITIF, c'est la
+             # lumiere que la surface renvoie, pas sa teinte propre.
+             # ⚠️ CE QUI LE RATTRAPE : LA RUGOSITE. Le dos d'un module
+             # bifacial est du VERRE, pas un film mat. A 78 deg d'incidence —
+             # ce que donne un point de vue au nord d'un champ plein sud — un
+             # verre lisse renvoie le CIEL, mesure ici a (107, 142, 187). Une
+             # rugosite de 0,80, heritee du calage de la face avant, le faisait
+             # diffuser l'hemisphere bas a la place, c'est-a-dire la prairie.
+             # On rend donc au dos ses proprietes de verre et on laisse la
+             # base a une teinte sobre.
+             # ⚠️ ET LE VERRE LISSE VA DANS LE MAUVAIS SENS. Troisieme
+             # mesure : rugosite 0,22 et speculaire 0,50 — les proprietes d'un
+             # verre arriere — ont rendu la nappe PLUS verte (48,4 / 56,9 /
+             # 37,3 au lieu de 37,6 / 44,3 / 36,1). La raison est geometrique :
+             # a 10 deg d'inclinaison, la normale du DOS pointe presque droit
+             # vers le BAS. Un miroir y renvoie la prairie, pas le ciel. Le dos
+             # garde donc une diffusion large.
+             # ⚠️ LA VALEUR EST RESOLUE, PAS TATONNEE. Deux rendus a bases
+             # tres ecartees — (72, 76, 171) et (20, 20, 20) — donnent la
+             # reponse du dos canal par canal, EN LINEAIRE, parce que la
+             # reflectance diffuse est lineaire en albedo et non en sRGB :
+             #     rendu = pente x base + additif
+             #     R 0,0290 + 0,00220   V 0,0453 + 0,00293   B 0,0191 + 0,00164
+             # L'additif pese 54 / 47 / 17 % du rendu : c'est lui qui faisait
+             # qu'une base plus bleue ne deplacait presque rien, et c'est pour
+             # cela qu'on ne regle plus a l'oeil.
+             # ⚠️ ET LE DOS EST LEGITIMEMENT SOMBRE. Mesure : les tables sortent
+             # a 3 % de la radiance du ciel EN LINEAIRE, ce que le calcul
+             # confirme — une surface d'albedo 0,1 tournee vers le bas ne voit
+             # qu'un sol d'albedo 0,15 lui-meme eclaire par le ciel. Le rapport
+             # 0,266 de la banque de references est mesure sur des FACES AVANT
+             # en incidence rasante : il ne s'applique pas ici.
+             # ⚠️ CE QUE LA BASE COMPENSE : ce que la geometrie ne porte pas.
+             # A 200 m un module fait 4,6 px — cadre aluminium, boite de
+             # jonction et intervalles entre cellules passent tous sous le
+             # pixel, alors qu'ils eclaircissent un dos reel. D'ou une base
+             # plus claire que l'albedo du verre, et bleue parce que
+             # l'eclairage du dos, lui, est le rebond VERT de la prairie.
+             # Rendu obtenu : (21, 23, 33), bleu dominant.
+             module_base=(58, 68, 102), module_dos=(118, 100, 220),
+             module_dos_rugosite=0.80, module_dos_specular=0.06,
              acier_rugosite=0.58)
     r.update(reglages or {})
 
@@ -359,8 +466,23 @@ def materiaux(reglages=None):
     # La constante reste a 1,85 : elle est calibree sur Saint-Cyr et sur des
     # vues rapprochees ou l'ouvrage remplit le cadre. On ouvre seulement un
     # reglage par pose, pour les vues ou la mesure dit autre chose.
+    #
+    # ⚠️ ET LA CLARTE EST DANS LE MEME CAS, CE QUI MANQUAIT. Les deux
+    # constantes compensent LE MEME MANQUE — un rendu eclaire par le seul ciel
+    # diffus — et elles ont ete mesurees sur le meme Saint-Cyr, qui ne declare
+    # pas de soleil. Une scene qui en declare un n'a plus rien a compenser : le
+    # soleil est quasi blanc, il ne desature pas, et il eclaire dix fois plus
+    # que le ciel seul. Mesure du 23/10/2026, Saint-Hilaire vue SV_Sud (soleil
+    # a 52,6 deg) : la citerne RAL 6011 sort a 0,41 de saturation pour 0,30 au
+    # nuancier, et a L = 171 quand la photo, qui expose l'herbe a sa
+    # reflectance, demande 118. Un facteur 1,4 sur chacune des deux grandeurs,
+    # soit exactement les deux compensations comptees en trop.
+    #
+    # On ouvre donc la clarte au reglage par pose comme la chroma. Les defauts
+    # ne bougent pas : une scene sans soleil garde 1,85 et 1,47.
     _chroma = r.get("chroma_peinture", MP.CHROMA_PEINTURE)
-    _peint = lambda c: MP.peinture(c, chroma=_chroma)
+    _clarte = r.get("clarte_peinture", MP.CLARTE_PEINTURE)
+    _peint = lambda c: MP.peinture(c, chroma=_chroma, clarte=_clarte)
 
     #: Teinte du feuillage, RELEVEE SUR LE CLICHE et donc non compensee.
     #: Voir le bloc « haie » plus bas pour la mesure.
@@ -372,7 +494,9 @@ def materiaux(reglages=None):
         # verre de module : tres lisse, donc il reflechit le ciel pour de vrai
         "module": _module_deux_faces(tuple(r["module_base"]),
                                      r["module_rugosite"], r["module_specular"],
-                                     tuple(r["module_dos"])),
+                                     tuple(r["module_dos"]),
+                                     r["module_dos_rugosite"],
+                                     r["module_dos_specular"]),
         # ⚠️ LA STRUCTURE EST GALVANISEE, PAS POLIE. Le 0,70 de metallique en
         # faisait un miroir : sous un ciel diffus, vu en incidence rasante, un
         # miroir ne renvoie rien et sort NOIR. C'est le defaut deja constate
@@ -381,15 +505,25 @@ def materiaux(reglages=None):
         # les tables sortait a RGB (5, 6, 5) sur 285 px — le chef de projet a
         # demande « a quoi correspond cette bande noire au sol ». Un acier
         # galvanise porte une couche d'oxyde mate : il diffuse.
-        "acier": _mat("acier", (104, 106, 104), r["acier_rugosite"],
+        # `acier_rgb` : teinte reglable par la scene (galvanise clair d'une structure vue de dos, eclairee par
+        # le ciel nord : Auzainvilliers, entree, 27/11/2026). Defaut inchange.
+        "acier": _mat("acier", tuple(r.get("acier_rgb", (104, 106, 104))), r["acier_rugosite"],
                       r.get("acier_metallique", 0.25)),
         # ⚠️ LA SURSATURATION A ETE RETIREE. La base etait poussee dans le chaud
         # « parce que sous un ciel bleute diffus un bois chaud se desature
         # fortement au rendu » : vrai du monde d'alors, une voute uniforme sans
         # soleil. Depuis que le soleil existe et porte 58 % de la lumiere, elle
         # ne compense plus rien — elle ECRETE. Voir `materiaux_proc.bois_poteau`.
-        "bois": MP.bois_poteau("bois", usure=r.get("usure_bois", 1.0)),
-        "grillage": _grillage(r.get("maille", (0.20, 0.05)), r.get("fil", 0.0045),
+        # ⚠️ LA TEINTE DU BOIS SE DECLARE. Le defaut est un acacia miel (172, 152, 124) :
+        # sous un ciel de brouillard il ressortait presque blanc contre une haie a 40-70
+        # (Auzainvilliers vue 12, 25/11/2026 : « les couleurs sont toujours tres pales »).
+        # `bois_rgb` / `bois_veine_rgb` posent un bois traite plus sombre ; sans eux, rien
+        # ne change pour les montages deja livres.
+        "bois": MP.bois_poteau("bois",
+                               base=tuple(r["bois_rgb"]) if r.get("bois_rgb") else None,
+                               veine=tuple(r["bois_veine_rgb"]) if r.get("bois_veine_rgb") else None,
+                               usure=r.get("usure_bois", 1.0)),
+        "grillage": _grillage(r.get("maille", (0.08, 0.08)), r.get("fil", 0.003),
                               r.get("grillage_metallique", 0.25),
                               tuple(r.get("grillage_rgb", (112, 116, 110)))),
         "cadre": _mat("cadre", (176, 178, 180), 0.34, 0.90),
@@ -415,8 +549,12 @@ def materiaux(reglages=None):
         # portes et lamelles : peintes du meme RAL que le corps, un ton plus
         # sombre. Les PC5 ne montrent nulle part d'acier nu sur un poste ; une
         # menuiserie metallique rendue en metal sort noire sous un ciel diffus.
+        # ⚠️ LA TEINTE ETAIT FIGEE EN 6003, quel que soit le RAL du corps : a Rai
+        # (corps 7016) les portes et persiennes du conteneur sortaient vert olive
+        # sur un conteneur anthracite. `ral_menuiserie` la rend reglable ; le
+        # defaut reste 6003 pour ne rien changer aux montages deja livres.
         "menuiserie": _mat("menuiserie",
-                           _peint(MP._teinte(MP.RAL["6003"], 0.78)), 0.48,
+                           _peint(MP._teinte(MP.RAL[r.get("ral_menuiserie", "6003")], 0.78)), 0.48,
                            0.10, 0.0, 0.40),
         "grave": MP.grave("grave", r.get("grave_taille", 0.032)),
         # bache souple : soudures de les, fronçage de pied, satine du PVC,
@@ -429,7 +567,10 @@ def materiaux(reglages=None):
         # 6003 ». Entre 6011 (104, 130, 91) et 6003 (61, 69, 46) il y a deux
         # tons, et sur une bache de 11 m vue a 28 m cela ne passe pas inapercu.
         "pvc": MP.bache_pvc("pvc", _peint(MP.RAL[r.get("ral_bache", "6011")]),
-                            r.get("laize", 1.50), r.get("usure", 1.0)),
+                            r.get("laize", 1.50), r.get("usure", 1.0),
+                            r.get("relief_bache", 1.0),
+                            r.get("specular_bache", 0.33),
+                            r.get("rugosite_pied_bache", 212)),
         # raccord pompier : RAL 3000 rouge feu, laque. Seul element
         # franchement colore de l'ouvrage, et le plus reconnaissable.
         "pompier": _mat("pompier", (168, 38, 30), 0.38, 0.0, 0.0, 0.55),
@@ -485,7 +626,10 @@ def materiaux(reglages=None):
         # La LUMINANCE est juste — 70 contre 68 — mais le bleu monte de vingt
         # points, et un vert-jaune sec devient un gris-vert. Pose sur la photo,
         # cela se lit comme une bande d'ombre, alors que rien n'est assombri.
-        "herbe": _mat_herbe(MP.saturer(r.get("herbe_rgb", (104, 120, 74)))),
+        "herbe": _mat_herbe(MP.saturer(r.get("herbe_rgb", (104, 120, 74))),
+                            opacite=r.get("herbe_opacite", OPACITE_HERBE),
+                            contraste=r.get("herbe_contraste", 1.0),
+                            detail=r.get("herbe_detail", 3.0)),
         # ⚠️ UNE TOISON N'EST PAS BLANCHE. Sale, grise et mate : un blanc
         # pur ferait une tache plus claire que le ciel a l'horizon.
         # ⚠️ UNE TOISON DE PRE EST SALE. A (176,170,158) les betes rendaient a
@@ -504,6 +648,22 @@ def materiaux(reglages=None):
         # la laine, qui est grasse et poussiereuse.
         "tete_mouton": _mat("tete_mouton", (182, 174, 158), 0.72, 0.0),
         "sol_ombre": _mat("sol_ombre", (120, 130, 95), 0.95, 0.0),
+        # ---------------------------------------- les parcours avicoles
+        # ⚠️ LE BRISE-VUE EST LA SEULE PIECE QUI PORTE A CENT METRES. Sa bande
+        # de 1,20 m y fait 9,4 px quand un poteau en fait 0,7 et une volaille
+        # 2,7. Teinte relevee sur Saint-Hilaire-le-Vouhis vue B, ou il rend
+        # (58, 80, 54) pour une herbe a (98, 111, 41) — soit 0,78 fois la
+        # luminance de l'herbe, et beaucoup moins jaune qu'elle.
+        "brise_vue": _mat("brise_vue", r.get("brise_vue_rgb", (64, 84, 62)),
+                          0.88, 0.0),
+        # filet anti-predateur : maille LARGE, fil fin, gris sombre. Il ne se
+        # dessine pas a cette distance, il voile.
+        "filet": _grillage(r.get("maille_filet", (0.05, 0.05)),
+                           r.get("fil_filet", 0.0015), 0.0,
+                           tuple(r.get("filet_rgb", (58, 60, 56)))),
+        # volaille : brun-roux des pondeuses de plein air de Barbuise.
+        "volaille": _mat("volaille", r.get("volaille_rgb", (150, 108, 78)),
+                         0.80, 0.0),
     }
 
 
