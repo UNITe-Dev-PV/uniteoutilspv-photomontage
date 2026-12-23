@@ -80,6 +80,11 @@ RAL = {
     # nuancier, pas celle d'une planche. A remplacer par un releve des qu'un
     # dossier en portera un.
     "6005": (23, 54, 46),      # vert mousse - DECLARE a Boisne, valeur nuancier
+    # ⚠️ PAS MESUREE NON PLUS. La notice DP de Rai demande pour les postes « une
+    # teinte unique et sombre, plus discrete dans le paysage et proche de celle
+    # des panneaux » sans citer de RAL : le gris anthracite est la teinte sombre
+    # courante des prefabriques. Valeur du nuancier, a confirmer par le CDP.
+    "7016": (56, 62, 66),      # gris anthracite - Rai, « teinte sombre », nuancier
 }
 
 # Couvertine : les PC5 la tracent systematiquement PLUS CLAIRE que le corps et
@@ -670,7 +675,8 @@ def _ligne(nt, coord, pas, demi):
     return _rampe(nt, _math(nt, "DIVIDE", d, demi), [(0.0, 1.0), (1.0, 0.0)])
 
 
-def bache_pvc(nom="pvc", base=None, laize=1.50, usure=1.0):
+def bache_pvc(nom="pvc", base=None, laize=1.50, usure=1.0, relief=1.0,
+              specular=0.33, rugosite_pied=212):
     """Bache souple : soudures de les, fronçage en pied, tension du tissu.
 
     Releve sur des photos de citernes incendie 60 et 120 m3 en service, dont
@@ -754,17 +760,36 @@ def bache_pvc(nom="pvc", base=None, laize=1.50, usure=1.0):
     # LARGE et doux ; a 0,42 de rugosite et 0,52 de specular, le Fresnel en
     # incidence rasante lavait la teinte et posait un trait brillant net en
     # bas de flanc, la ou la bache se retourne. Le reflet doit rester diffus.
-    rg = _mix(nt, sal, (150, 150, 150), (212, 212, 212))    # 0,58 -> 0,83
+    # ⚠️ ET LE CALAGE DE CE REFLET S'EST FAIT SANS SOLEIL. 0,42 de rugosite
+    # et 0,52 de specular posaient un trait brillant net en bas de flanc ; on
+    # etait passe a 0,58-0,83 et 0,33, ce qui suffit SOUS CIEL DIFFUS. Sous un
+    # soleil declare le trait revient : mesure du 25/10/2026, Saint-Hilaire
+    # SV_Sud (soleil a 52,6 deg), la bande claire du repli culmine a L = 199
+    # pour 120 de mediane, et le chef de projet y a lu une ligne d'eau — « la
+    # citerne semble comme semi-enterree ». Les deux reglages s'ouvrent donc a
+    # la pose, comme la chroma et la clarte des peintures.
+    _rp = int(max(0, min(255, rugosite_pied)))
+    rg = _mix(nt, sal, (150, 150, 150), (_rp, _rp, _rp))
     nt.links.new(rg, p.inputs["Roughness"])
     if "Specular IOR Level" in p.inputs:
-        p.inputs["Specular IOR Level"].default_value = 0.33
+        p.inputs["Specular IOR Level"].default_value = float(specular)
 
     # relief : soudure en bourrelet, plis de pied, ondulation de fond
     h = _math(nt, "MULTIPLY_ADD", soud, 0.55,
               _math(nt, "MULTIPLY_ADD",
                     _math(nt, "MULTIPLY", plis.outputs["Fac"], bas), 1.7,
                     _math(nt, "MULTIPLY", onde.outputs["Fac"], 0.35)))
-    bump = _n(nt, "ShaderNodeBump", Strength=0.85, Distance=0.070)
+    # ⚠️ LE RELIEF DU PIED SCINTILLE SOUS UN SOLEIL FRANC. A 0,85 de force
+    # et 7 cm de distance, le fronçage de pied fait basculer les normales assez
+    # pour que des facettes accrochent le soleil : sous ciel diffus cela donne
+    # de la matiere, sous un soleil declare un LISERE BLANC MOUCHETE au bas du
+    # flanc, qui se lit comme une ligne d'eau. Mesure du 25/10/2026,
+    # Saint-Hilaire SV_Sud : les 3 % de pixels les plus clairs de la citerne
+    # sont a 0,74 de hauteur dans sa silhouette — vers le BAS — et valent
+    # (160, 186, 147) pour 117 de mediane. Un volume eclaire par le haut fait
+    # l'inverse. `relief` se baisse dans la pose quand la scene a un soleil.
+    bump = _n(nt, "ShaderNodeBump", Strength=0.85 * float(relief),
+              Distance=0.070)
     nt.links.new(h, bump.inputs["Height"])
     nt.links.new(bump.outputs["Normal"], p.inputs["Normal"])
     return m
@@ -827,7 +852,7 @@ def feuillage(nom="haie", base=None, trouee=0.30, graine=0.0,
     # toute la masse vers le bas et l'etalonnage des cartes n'aboutit pas.
     g = gain if gain is not None else GAIN_FEUILLAGE
     g = (g, g, g) if isinstance(g, (int, float)) else tuple(g)
-    base = tuple(min(255.0, b * k) for b, k in zip(base, g))
+    base = _base_gagnee(nom, base, g, CRETE_FEUILLAGE)
     m = bpy.data.materials.new(nom)
     m.use_nodes = True
     if hasattr(m, "blend_method"):
@@ -851,7 +876,7 @@ def feuillage(nom="haie", base=None, trouee=0.30, graine=0.0,
     # couleur : une haie n'est jamais d'un vert uni. Les creux virent au brun
     # sombre (bois et ombre interne), les cretes au vert clair.
     ft = _rampe(nt, touffe.outputs["Fac"], [(0.42, 0.0), (0.58, 1.0)])
-    c = _mix(nt, ft, _teinte(base, 0.56), _teinte(base, 1.26))
+    c = _mix(nt, ft, _teinte(base, 0.56), _teinte(base, CRETE_FEUILLAGE))
     ff = _rampe(nt, fin.outputs["Fac"], [(0.44, 0.0), (0.56, 0.55)])
     c = _mix(nt, ff, c, _teinte(base, 0.78))
 
@@ -923,6 +948,51 @@ directement. Une scene franchement ensoleillee demanderait de le remesurer,
 en isolant la haie au rendu et en comparant a `couleur_vegetation`."""
 
 
+#: Facteur d'eclaircissement des CRETES de feuillage. Il est nomme parce que
+#: `_base_gagnee` doit laisser la place pour lui : une base deja a 255 qu'on
+#: multiplie encore par 1,26 ressort BLANCHE.
+CRETE_FEUILLAGE = 1.26
+CRETE_CARTE = 1.32
+
+
+def _base_gagnee(nom, base, g, crete):
+    """La base multipliee par le gain, SANS ecretage par canal.
+
+    ⚠️ CE QU'UN `min(255, b*k)` PAR CANAL DETRUIT : LA TEINTE. `GAIN_FEUILLAGE`
+    vaut (2,93 / 2,68 / 2,85) ; au-dela de 87 de releve, le canal sature. Une
+    haie relevee a (101, 110, 76) part donc a (296, 295, 217) et ressort
+    ecretee a (255, 255, 217) : le rouge et le vert se rejoignent, la
+    saturation tombe de 0,27 a 0,15, et les CRETES — multipliees par 1,26 —
+    atteignent (255, 255, 255), c'est-a-dire du blanc pur.
+
+    C'est le defaut releve par le chef de projet le 21/10/2026 sur
+    Saint-Hilaire : « la haie apparait comme blanche/grise, et ne fait pas du
+    tout haie paysagere. On dirait presque des gros moutons a premiere vue ».
+    Des moutons, oui : des masses blanches bosselees.
+
+    ⚠️ ET LE GAIN N'EST PAS EN CAUSE. Il a ete mesure sur une haie a 334 m sous
+    ciel couvert, dont le releve etait sombre (48, 50, 31) : il n'y saturait
+    pas. C'est son APPLICATION a un releve clair qui casse. On normalise donc
+    l'ensemble d'un seul facteur — la teinte est conservee, l'amplitude est
+    celle que le materiau peut effectivement rendre — et on le DIT, parce que
+    le rendu tombera alors sous la cible et qu'aucune mesure en aval ne saura
+    pourquoi.
+    """
+    v = [b * k for b, k in zip(base, g)]
+    plafond = max(v) * crete
+    if plafond <= 255.0:
+        return tuple(v)
+    f = 255.0 / plafond
+    #: ⚠️ PAS D'EMOJI DANS UN print. La sortie standard de Blender sous
+    #: Windows est en cp1252 : un U+26A0 y leve UnicodeEncodeError et tue le
+    #: rendu. Les pictogrammes restent dans les commentaires.
+    print(f"ATTENTION {nom} : base gagnee ({v[0]:.0f}, {v[1]:.0f}, {v[2]:.0f}) "
+          f"au-dessus du rendu possible ; normalisee d un facteur {f:.2f} "
+          f"(teinte conservee). Le feuillage rendra environ {100*(1-f):.0f} % "
+          f"sous la couleur relevee dans la photo.")
+    return tuple(x * f for x in v)
+
+
 def _alpha_touffe(nt, tc, sep):
     """Silhouette CALCULEE d'une touffe lobee — la solution de repli.
 
@@ -989,7 +1059,7 @@ def feuillage_carte(nom="feuillage", base=None, translucide=0.30,
     """
     base = base or (96, 85, 52)
     g = (gain, gain, gain) if isinstance(gain, (int, float)) else tuple(gain)
-    base = tuple(min(255.0, b * k) for b, k in zip(base, g))
+    base = _base_gagnee(nom, base, g, CRETE_CARTE)
     m = bpy.data.materials.new(nom)
     m.use_nodes = True
     if hasattr(m, "blend_method"):
@@ -1069,7 +1139,7 @@ def feuillage_carte(nom="feuillage", base=None, translucide=0.30,
         gros_ = _n(nt, "ShaderNodeTexNoise", Scale=1.6, Detail=5.0, Roughness=0.65)
         nt.links.new(tc.outputs["Object"], gros_.inputs["Vector"])
         ft = _rampe(nt, gros_.outputs["Fac"], [(0.38, 0.0), (0.62, 1.0)])
-        c = _mix(nt, ft, _teinte(base, 0.58), _teinte(base, 1.32))
+        c = _mix(nt, ft, _teinte(base, 0.58), _teinte(base, CRETE_CARTE))
     nt.links.new(c, p.inputs["Base Color"])
 
     nt.links.new(a, p.inputs["Alpha"])

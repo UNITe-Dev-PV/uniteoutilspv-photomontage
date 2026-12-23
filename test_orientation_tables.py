@@ -1,10 +1,16 @@
 #!/usr/bin/env python3
 """L'orientation des quads de table, et pourquoi elle ne peut pas flotter.
 
-⚠️ UN MODULE A DEUX FACES TRES DIFFERENTES. L'avant est un verre bleu sombre,
-l'arriere un film polymere BLANC — 206/206/201. Si la normale d'une table
-pointe vers le bas, Blender montre son dos a la camera, et la table sort trois
-fois plus claire que ses voisines.
+⚠️ UN MODULE A DEUX FACES DIFFERENTES. L'avant est un verre bleu sombre et
+antireflet, l'arriere — depuis le passage en bifacial du 21/10/2026 — du verre
+sur cellules, un peu plus clair : `module_dos` a (76, 84, 116). Si la normale
+d'une table pointe vers le bas, Blender montre son dos a la camera.
+
+⚠️ CE TEST COMPTE PLUS QU'AVANT, PAS MOINS. La mesure ci-dessous date du film
+polymere BLANC (206/206/201), ou une table retournee sortait trois fois plus
+claire et se reperait a l'oeil nu. Avec un dos bleu fonce l'ecart tombe a
+quelques points : le defaut ne se voit plus sur le montage, donc rien ne le
+rattrape en aval. La garantie est ici ou nulle part.
 
 Mesure du 02/10/2026 sur Joux-la-Ville, vue `Lointain.jpg` : 21 des 60 tables
 avaient leur normale vers le bas. Le montage portait deux teintes franches

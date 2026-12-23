@@ -46,7 +46,37 @@ DOSSIER = HERE / "exemples" / "sarnois-B" / "reportage-BE"
 
 SUR = 3                      # surechantillonnage du calque des volumes
 ESPACEMENT_PIEUX = 6.0       # m entre pieux le long d'une table
-LARGEUR_PIEU = 0.12          # m, profile en H vu de face
+LARGEUR_PIEU = 0.12          # m, profile en H vu de face — VALEUR DE BASE
+
+
+def largeur_pieu(aire_reprise, hauteur_hors_sol):
+    """Section apparente d'un poteau, d'apres ce qu'il porte et sa hauteur.
+
+    ⚠️ UNE OMBRIERE N'A PAS LES POTEAUX D'UNE TABLE BASSE, et le rendre avec
+    les memes 0,12 m la fait lire comme une structure de 3 m posee trop haut.
+    Releve du chef de projet, 23/10/2026 : « sur des structures de ce type,
+    les poteaux sont donc plus gros ».
+
+    Les deux grandeurs qui commandent la section d'un poteau sont la CHARGE
+    qu'il reprend et sa LONGUEUR DE FLAMBEMENT. La charge est proportionnelle
+    a l'aire tributaire — l'espacement des pieux par le rampant de la table —
+    et le critere de flambement d'Euler demande une inertie I proportionnelle
+    a charge x hauteur^2. Comme I varie en largeur^4 pour un profil
+    homothetique, la largeur suit la puissance UN QUART du produit.
+
+    L'echelle est calee sur ce que le depot rendait deja : a Rai, tables de
+    7,09 m de rampant, pieux tous les 6 m, tete de poteau a 2,05 m hors sol —
+    soit 42,5 m2 et 2,05 m — donnent les 0,12 m historiques. A Saint-Hilaire,
+    16,67 m de rampant et une tete a 4,2 m donnent 0,21 m, c'est-a-dire un
+    HEA 200 la ou Rai se contente d'un H de 120.
+
+    ⚠️ CE N'EST PAS UN CALCUL DE STRUCTURE, c'est une mise a l'echelle. Aucun
+    contrat ne porte la section des poteaux ; tant qu'elle n'y est pas, mieux
+    vaut une regle ecrite qu'une constante qui ment sur les grandes tables.
+    """
+    AIRE0, HAUTEUR0 = ESPACEMENT_PIEUX * 7.09, 2.05
+    r = (max(aire_reprise, 1.0) * max(hauteur_hors_sol, 0.5) ** 2)         / (AIRE0 * HAUTEUR0 ** 2)
+    return min(0.45, max(LARGEUR_PIEU, LARGEUR_PIEU * r ** 0.25))
 FRACTION_PIEU = 0.50         # position de la panne sur la pente, depuis le bord bas
 
 # FONDATIONS SUR LONGRINES. Un pieu se BAT ; sur la couverture finale d'un
@@ -80,6 +110,37 @@ FRACTIONS_BIPIEU = (0.22, 0.76)   # les deux files, en fraction du rampant
 GOUSSET_RAMPANT = 0.50       # position du gousset sur le rampant
 HAUTEUR_COLLIER = 0.42       # du collier sur le poteau, en fraction du hors-sol
 LARGEUR_DIAGONALE = 0.05     # m
+
+# LA CHARPENTE SOUS LA NAPPE, relevee sur les photomontages HOCH de
+# Saint-Etienne-sous-Barbuise et Saint-Hilaire-le-Vouhis (vues B et C, prises
+# le long de la cloture, qui regardent SOUS l'ombriere).
+#
+# ⚠️ CE QU'ON Y VOIT ET QUE LE MODELE N'AVAIT PAS. Le dessous d'une ombriere
+# n'est pas un plan : c'est un TREILLIS. Trois familles s'y lisent, et toutes
+# trois manquaient — le chef de projet l'a demande le 25/10/2026, « ajoute les
+# memes elements que HOCH » :
+#   - des PANNES longitudinales reparties sur tout le rampant, qui portent les
+#     modules et font la trame serree du soffite ;
+#   - une TRAVERSE par portique, poutre-caisson qui monte la pente et porte les
+#     pannes — c'est la piece la plus epaisse de l'ouvrage ;
+#   - une DIAGONALE par travee et par file, du haut d'un poteau au pied du
+#     suivant. Vue en enfilade, la file avant et la file arriere se croisent :
+#     c'est ce qui donne les X de la reference.
+#
+# Les sections sont modestes et ces pieces font moins d'un pixel a cent metres.
+# Elles ne comptent pas par leur dessin mais par la DENSITE qu'elles donnent au
+# dessous, la ou une vue plongeante ou rasante le decouvre.
+NB_PANNES = 7                # intervalles sur le rampant : 6 pannes posees
+
+#: Rampant au-dela duquel une table est une OMBRIERE, en metres. C'est le seuil
+#: auquel `exporter_blender` renvoie deja au bipieu ; il decide aussi des
+#: diagonales de travee, qui n'appartiennent qu'a cette famille.
+RAMPANT_OMBRIERE = 6.0
+SECTION_PANNE = 0.08         # m
+SECTION_TRAVERSE = 0.22      # m
+SECTION_DIAGONALE_TRAVEE = 0.06   # m
+DESSOUS_PANNE = 0.10         # m sous le plan des modules
+DESSOUS_TRAVERSE = 0.22      # m sous le plan des modules
 
 # ⚠️ ET LE MONOPIEU, LUI, DIVERGE : `generateur-dp` le pose a 0,60 du rampant,
 # releve sur deux dossiers HOCH (0,66 et 0,52), en refusant explicitement le
@@ -188,10 +249,16 @@ def _ordonner(q):
     sol d'un casier reamenage en fait 0,02. Les deux directions d'arete ne se
     confondent donc jamais, meme sur une table presque carree.
 
-    ⚠️ ET LA NORMALE MONTE, TOUJOURS. Un module a deux faces tres differentes :
-    verre bleu sombre devant, film polymere BLANC derriere. Une table dont la
-    normale pointe vers le bas montre son dos a la camera et sort trois fois
-    plus claire que ses voisines.
+    ⚠️ ET LA NORMALE MONTE, TOUJOURS. Un module a deux faces differentes :
+    verre bleu sombre et antireflet devant, verre sur cellules derriere. Une
+    table dont la normale pointe vers le bas montre son dos a la camera.
+
+    ⚠️ ET LE BIFACIAL REND CE DEFAUT PLUS DISCRET, PAS MOINS GRAVE. Au temps du
+    film polymere blanc (206/206/201) une table retournee sortait trois fois
+    plus claire : elle SE VOYAIT. Depuis le 21/10/2026 le dos est du verre
+    bleu fonce, proche de l'avant — une table retournee ne saute plus aux yeux,
+    elle passe. C'est pourquoi la garantie doit rester GEOMETRIQUE et ne jamais
+    redevenir une verification a l'oeil.
 
     Or rien dans l'entree n'impose un sens de parcours : un plan PVcase ecrit
     chaque table en quatre LINE independantes. Le premier coin bas se

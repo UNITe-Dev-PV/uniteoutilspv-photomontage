@@ -159,6 +159,79 @@ def test_une_corde_loin_de_la_cloture_n_est_pas_un_portail():
     assert OT._cordes(scn) == []
 
 
+def _decroche():
+    """Un brin nord-sud qui s'arrete, decroche de 1,6 m a l'ouest, et repart."""
+    return [{"pts": [(E0, N0 + 15.0), (E0, N0), (E0 - 1.6, N0),
+                     (E0 - 1.6, N0 - 30.0)], "fermee": False}]
+
+
+def test_un_portail_qui_depasse_le_bout_de_son_brin_se_lit_quand_meme():
+    """⚠️ UNE CORDE QUI DEPASSE LE BOUT DE SON BRIN RESTE UN PORTAIL.
+
+    Saint-Cyr IND07, portail nord-ouest, celui de l'allee d'entree : la corde
+    de 7,00 m a un bout sur la cloture (0,009 m) et l'autre a 1,38 m. Elle
+    depasse de 1,39 m la fin de son brin, la ou l'enceinte fait un decroche de
+    1,6 m — une imprecision de trace. La regle « deux bouts a moins de
+    0,35 m » l'ecartait, et comme les deux autres portails du plan avaient une
+    corde valide, l'heuristique des pivots ne reprenait pas la main : le
+    portail disparaissait EN SILENCE, et dans la vue SV_Est le grillage barrait
+    l'allee existante a 28 m de l'objectif.
+    """
+    a, b = (E0, N0 + 5.61), (E0, N0 - 1.39)          # 7,00 m, depasse de 1,39
+    scn = _Scene({"cloture": _decroche(), "portail": [{"pts": [a, b]}]})
+    p = OT.portails(scn)
+    assert len(p) == 1
+    (E, N), cap, L = p[0]
+    assert L == pytest.approx(7.0, abs=1e-6)
+    assert (E, N) == pytest.approx((E0, N0 + 2.11))
+    assert cap % 180.0 == pytest.approx(0.0, abs=1e-6)
+
+
+def test_le_decroche_sous_un_portail_qui_deborde_s_ouvre_aussi():
+    """⚠️ CE QUE LA CORDE DEBORDE, LA CLOTURE LE CHEVAUCHE.
+
+    Au-dela du decroche, l'enceinte repart 1,6 m plus a l'ouest et longe le
+    dernier 1,4 m du portail. L'ouverture ne retirait que ce qui est a moins
+    de 1,0 m de l'axe : un piquet restait plante DEVANT le vantail — a Saint-Cyr,
+    vue SV_Est, a u = 321, au milieu du portail d'entree.
+    """
+    a, b = (E0, N0 + 5.61), (E0, N0 - 1.39)
+    scn = _Scene({"cloture": _decroche(), "portail": [{"pts": [a, b]}]})
+    (E, N), cap, L = OT.portails(scn)[0]
+    o = OT.ouverture_portail(scn, (E, N), cap, L, portails_montes=True)
+    bois, _gr = EB.geometrie_cloture(scn, lambda x, y: 100.0, E0 - 30.0, N0,
+                                     dmax=300.0, ouvertures=[o])
+    c = np.array(bois["v"], float).reshape(-1, 32, 3).mean(axis=1)
+    dans = (np.abs(c[:, 1] - N) < L / 2) & (c[:, 0] > E0 - 2.0)
+    assert not dans.any(), (
+        f"{int(dans.sum())} piquet(s) dans l'emprise du portail : "
+        f"{c[dans][:, :2].round(2).tolist()}")
+
+
+def test_un_portail_bien_trace_garde_l_ouverture_etroite():
+    """L'elargissement ne vaut que pour une corde qui deborde : ailleurs, un
+    brin voisin a 1,5 m doit rester — c'est le defaut d'Auzainvilliers."""
+    a, b = (E0 + 88.0, N0), (E0 + 95.0, N0)
+    scn = _Scene({"cloture": _cloture_longue(180.0), "portail": [{"pts": [a, b]}]})
+    (E, N), cap, L = OT.portails(scn)[0]
+    o = OT.ouverture_portail(scn, (E, N), cap, L, portails_montes=True)
+    assert len(o) == 4                      # pas de travers elargi
+
+
+def test_une_corde_qui_s_ecarte_en_biais_n_est_pas_un_portail():
+    """La tolerance vaut pour une corde DANS L'ALIGNEMENT de son brin.
+
+    Un segment tenu par un bout et ecarte de 1,4 m a l'autre, mais en biais de
+    vingt degres, n'est pas un portail mal trace : c'est autre chose — et le
+    prendre ouvrirait la cloture a tort.
+    """
+    ang = math.radians(20.0)
+    a = (E0, N0 + 5.0)
+    b = (E0 + 4.1 * math.sin(ang), N0 + 5.0 - 4.1 * math.cos(ang))
+    scn = _Scene({"cloture": _decroche(), "portail": [{"pts": [a, b]}]})
+    assert OT._cordes(scn) == []
+
+
 def test_sans_corde_dessinee_l_heuristique_des_pivots_reprend_la_main():
     """Saint-Cyr ne trace que des vantaux : cette voie doit rester vivante."""
     a, b = (E0, N0), (E0 + 7.0, N0)
