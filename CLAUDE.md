@@ -27,10 +27,22 @@ la chaîne marche, `connaissances/` dit ce que trois mois de PHOM nous ont appri
 | 7. Retours CDP | retouches locales | ne toucher QUE la zone demandée ; « la version précédente » : demander laquelle ; archiver, ne pas supprimer |
 | 8. Livraison | dossier `PHOM` du projet sur SharePoint ; `livrer_dp6.py` pour la planche DP 6 ; `lidar_hd.planches` | images seules « en grand » sans pied de page + planches ; crédits |
 
-Où sont les pièces sur SharePoint (synchronisé par OneDrive) :
-`330_DEV_PV_Autres/01_Outils/11. DP-PC Instruction/Cas par Cas 3MW/{n°. Nom}/` (DXF, bilan, notice
-`DP11- Notice descriptive`, `Photos/`, `PHOM/`) et `320_DEV_PV_Projets/{région}/{projet}/` pour les
-dossiers DP/PC. Les copier dans `projets/` : ce dossier est exclu du dépôt.
+Où sont les données (SharePoint, bibliothèque `330_DEV_PV_Autres`, synchronisée par OneDrive) :
+
+- **`01_Outils/11. DP-PC Instruction/PHOM maison/`** — le dossier partagé de l'outil : `projets/{n°. Nom}/`
+  (entrées rassemblées + `montages/` de chaque projet déjà travaillé), `references/HOCH/` (vues de
+  référence d'un BE, usage interne), `jeux_essai/` (ce que le README appelle `exemples/`). Voir son
+  `LISEZMOI.md`.
+- Les pièces d'origine d'un NOUVEAU projet sont là où la CDP les dépose (aujourd'hui
+  `11. DP-PC Instruction/Cas par Cas 3MW/{n°. Nom}/` : DXF, bilan, notice `DP11`, `Photos/`, `PHOM/` ;
+  ou `320_DEV_PV_Projets/{région}/{projet}/`). Ces dossiers peuvent bouger : rassembler les entrées
+  utiles dans `PHOM maison/projets/{n°. Nom}/` dès le début.
+
+Travailler en LOCAL : copier le dossier du projet dans `projets/` du clone (exclu du dépôt), puis
+recopier entrées, poses et montages livrés vers `PHOM maison` à chaque jalon (`robocopy ... /E /XF
+*.npz`). Ne pas travailler dans le dossier synchronisé : OneDrive corrompt les gros fichiers
+régénérés, et deux personnes sur le même projet s'y écraseraient. Les livrables vont AUSSI là où la
+CDP les attend (dossier `PHOM` du projet).
 
 ## Règles acquises — ne pas les rediscuter sans le responsable PHOM
 

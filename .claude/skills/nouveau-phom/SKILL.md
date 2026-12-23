@@ -15,10 +15,14 @@ Argument : le nom (ou un fragment) du projet, éventuellement suivi de la demand
 - La demande de la CDP en entier : vues, pièce visée (DP 6, cas par cas, pôle ENR, concertation),
   photos désignées, échéance.
 
-## 2. Rassembler les entrées dans `projets/{n°. Nom}/`
+## 2. Rassembler les entrées
 
-Depuis SharePoint (`330_DEV_PV_Autres/01_Outils/11. DP-PC Instruction/Cas par Cas 3MW/{n°. Nom}/`,
-ou `320_DEV_PV_Projets/...`) :
+Le projet a peut-être déjà un dossier dans le partagé
+`330_DEV_PV_Autres/01_Outils/11. DP-PC Instruction/PHOM maison/projets/{n°. Nom}/` : le copier dans
+`projets/` du clone et partir de là. Sinon, depuis le dossier où la CDP a déposé les pièces
+(`.../Cas par Cas 3MW/{n°. Nom}/`, `320_DEV_PV_Projets/...`), rassembler dans `projets/{n°. Nom}/`
+puis recopier ces entrées vers `PHOM maison/projets/{n°. Nom}/` (les dossiers d'origine peuvent
+bouger) :
 
 - contrat `generateur-dp` (`contrat/PV-xxx/geometries.gpkg` + `projet.json`) ; à défaut le DXF ;
 - tableau bilan, notice DP (docx : la lire — RAL, structure, clôture, portails, végétation conservée) ;

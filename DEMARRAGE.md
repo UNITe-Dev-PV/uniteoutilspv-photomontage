@@ -26,6 +26,18 @@ python -m pytest -q
 Cloner **hors de OneDrive** (ici dans le dossier utilisateur) : OneDrive réécrit certains fichiers
 du dépôt et corrompt les gros fichiers régénérés. Les tests doivent tous passer.
 
+Les **données** ne sont pas sur GitHub : elles sont dans le dossier partagé
+`330_DEV_PV_Autres/01_Outils/11. DP-PC Instruction/PHOM maison/` (lire son `LISEZMOI.md`). Pour
+reprendre un projet existant, copier son dossier dans `projets/` du clone ; pour les références de
+rendu et les jeux d'essai, copier `references/HOCH` et `jeux_essai/*` dans `exemples/` :
+
+```powershell
+$phom = "$env:USERPROFILE\OneDrive - Unite\330_DEV_PV_Autres\01_Outils\11. DP-PC Instruction\PHOM maison"
+robocopy "$phom\projets\34. Bédarieux" "projets\34. Bédarieux" /E
+```
+
+(Le chemin local de la bibliothèque dépend de votre synchronisation OneDrive : l'adapter.)
+
 Si Blender n'est pas installé à l'emplacement par défaut, indiquer son chemin une fois pour toutes :
 
 ```powershell
@@ -40,7 +52,8 @@ déroulé, les règles acquises et l'index des connaissances. Une conversation p
 Premier message, à adapter :
 
 > Nouveau PHOM pour **{projet}**. Voici la demande de la CDP : *(coller le courriel)*.
-> Les pièces sont dans `330_DEV_PV_Autres/01_Outils/11. DP-PC Instruction/Cas par Cas 3MW/{n°. Nom}/`.
+> Les pièces sont dans *(chemin du dossier où la CDP les a déposées)*. Rassemble les entrées utiles
+> dans `PHOM maison/projets/{n°. Nom}/` et travaille sur une copie locale dans `projets/`.
 > Commence par lire les connaissances utiles, ranger les entrées dans `projets/`, faire les
 > contrôles préalables, et dis-moi ce qui manque avant de caler quoi que ce soit.
 
