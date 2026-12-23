@@ -7,6 +7,12 @@ cliché, et on compose.
 Le résultat alimente la pièce **DP 6 — Insertions paysagères** du dossier de déclaration
 préalable, produite par [`generateur-dp`](https://github.com/eliott-mo/uniteoutilspv-generateur-dp).
 
+> **Vous reprenez l'outil ?** Lire [`DEMARRAGE.md`](DEMARRAGE.md) (installation, première
+> conversation Claude Code), puis [`CLAUDE.md`](CLAUDE.md) (déroulé d'un PHOM, règles acquises).
+> Les leçons des projets passés sont dans [`connaissances/`](connaissances/README.md) ; les outils
+> de calage et de composition sur le LiDAR HD de l'IGN (vues sans EXIF, Street View) dans
+> [`lidar_hd/`](lidar_hd/README.md).
+
 ---
 
 ## Entrées attendues
