@@ -26,6 +26,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           BRANCHE: ${{ github.ref_name }}
+          RELECTEUR: ${{ vars.RELECTEUR_PHOM || 'eliott-mo' }}
         run: |
           if [ -n "$(gh pr list --head "$BRANCHE" --state open --json number --jq '.[].number')" ]; then
             echo "PR déjà ouverte pour $BRANCHE"; exit 0
@@ -42,3 +43,6 @@ jobs:
             echo "Relecture : responsable PHOM. Vérifier l'anonymat (dépôt public) avant de fusionner."
           } > corps.md
           gh pr create --base main --head "$BRANCHE" --title "Connaissances : ${BRANCHE#connaissances/}" --body-file corps.md
+          # Une demande de relecture est une notification « participating » : elle arrive par mail
+          # même à qui ne suit pas toute l'activité du dépôt. Variable de dépôt RELECTEUR_PHOM pour changer.
+          gh pr edit "$BRANCHE" --add-reviewer "$RELECTEUR" || echo "relecteur $RELECTEUR non demandé"
