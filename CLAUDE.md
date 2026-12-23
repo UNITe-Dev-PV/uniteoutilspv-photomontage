@@ -26,6 +26,7 @@ la chaîne marche, `connaissances/` dit ce que trois mois de PHOM nous ont appri
 | 6. Composition | `masque_avant_plan.py`, `composer_blender.py`, ou `lidar_hd.composer` | regarder à 1:1 ET au zoom x3-4 là où le projet touche la photo (crête, haie, pied des ouvrages) |
 | 7. Retours CDP | retouches locales | ne toucher QUE la zone demandée ; « la version précédente » : demander laquelle ; archiver, ne pas supprimer |
 | 8. Livraison | dossier `PHOM` du projet sur SharePoint ; `livrer_dp6.py` pour la planche DP 6 ; `lidar_hd.planches` | images seules « en grand » sans pied de page + planches ; crédits |
+| 9. Consignation | `/consigner` — **sans attendre qu'on le demande**, à chaque livraison | voir « Transmettre ce qu'on apprend » |
 
 Où sont les données (SharePoint, bibliothèque `330_DEV_PV_Autres`, synchronisée par OneDrive) :
 
@@ -66,6 +67,19 @@ CDP les attend (dossier `PHOM` du projet).
 
 La mémoire de Claude Code est propre à chaque poste : **ce que les autres doivent savoir va dans
 `connaissances/`**, dans la même pull request que le code qui l'illustre.
+
+**C'est automatique — règle permanente du projet, décidée par le responsable PHOM le 23/12/2026.**
+À chaque livraison d'une vue (et en fin de session si une leçon s'est dégagée), Claude, SANS
+ATTENDRE QU'ON LE DEMANDE, suit `/consigner` (`.claude/skills/consigner/SKILL.md`) : il rédige ou
+corrige les notes, lance les tests, committe sur une branche `connaissances/{projet}-{AAAAMMJJ}` et
+la pousse. Une action GitHub (`.github/workflows/pr-connaissances.yml`) ouvre alors la pull request
+toute seule ; le responsable PHOM relit et fusionne. Ce commit et ce push-là sont autorisés une fois
+pour toutes ; tout autre commit ou push reste sur demande. Claude dit à l'utilisateur, en une ligne
+par note, ce qu'il a consigné.
+
+Ce qui mérite une note : un défaut relevé par la CDP et sa cause mesurée ; une valeur qui a fixé un
+réglage, avec sa mesure ; un piège qui a coûté une itération ; une décision qui fera jurisprudence
+(exception Street View, hypothèse de défrichement). Pas le récit du projet : la leçon réutilisable.
 
 - Une leçon = une note `connaissances/kebab-case.md` (en-tête `name`, `description`, `type`), le fait
   avec sa mesure, `**Why:**`, `**How to apply:**`, et une ligne dans `connaissances/README.md`.

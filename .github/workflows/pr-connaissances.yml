@@ -1,0 +1,48 @@
+# Ouvre automatiquement la pull request d'une branche `connaissances/...` poussée par Claude Code
+# (règle « Transmettre ce qu'on apprend » de CLAUDE.md). Les collègues n'ont ainsi besoin ni de `gh`
+# ni du site : ils poussent, la PR apparaît, le responsable PHOM relit et fusionne.
+#
+# Prérequis (une fois, réglage du dépôt) : Settings > Actions > General > Workflow permissions >
+# cocher « Allow GitHub Actions to create and approve pull requests ».
+name: PR automatique des connaissances
+
+on:
+  push:
+    branches: ["connaissances/**"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  ouvrir-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ouvrir la PR si elle n'existe pas déjà
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          BRANCHE: ${{ github.ref_name }}
+          RELECTEUR: ${{ vars.RELECTEUR_PHOM || 'eliott-mo' }}
+        run: |
+          if [ -n "$(gh pr list --head "$BRANCHE" --state open --json number --jq '.[].number')" ]; then
+            echo "PR déjà ouverte pour $BRANCHE"; exit 0
+          fi
+          {
+            echo "Pull request ouverte automatiquement pour la branche \`$BRANCHE\` (règle de consignation, CLAUDE.md)."
+            echo
+            echo "## Commits"
+            git log --format='- **%s**%n%n  %b' origin/main..HEAD
+            echo
+            echo "## Notes touchées"
+            git diff --name-status origin/main...HEAD -- connaissances/ | sed 's/^/- /'
+            echo
+            echo "Relecture : responsable PHOM. Vérifier l'anonymat (dépôt public) avant de fusionner."
+          } > corps.md
+          gh pr create --base main --head "$BRANCHE" --title "Connaissances : ${BRANCHE#connaissances/}" --body-file corps.md
+          # Une demande de relecture est une notification « participating » : elle arrive par mail
+          # même à qui ne suit pas toute l'activité du dépôt. Variable de dépôt RELECTEUR_PHOM pour changer.
+          gh pr edit "$BRANCHE" --add-reviewer "$RELECTEUR" || echo "relecteur $RELECTEUR non demandé"
