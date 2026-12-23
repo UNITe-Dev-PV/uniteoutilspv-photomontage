@@ -17,7 +17,7 @@ déjà été construit et appris. Compter une demi-heure d'installation.
 
 ```powershell
 cd $env:USERPROFILE
-git clone https://github.com/eliott-mo/uniteoutilspv-photomontage.git photomontage
+git clone https://github.com/UNITe-Dev-PV/uniteoutilspv-photomontage.git photomontage
 cd photomontage
 pip install -r requirements.txt
 python -m pytest -q

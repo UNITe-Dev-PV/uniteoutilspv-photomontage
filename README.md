@@ -5,7 +5,7 @@ d'une photo géolocalisée et d'un plan, on rend le projet en 3D à la pose exac
 cliché, et on compose.
 
 Le résultat alimente la pièce **DP 6 — Insertions paysagères** du dossier de déclaration
-préalable, produite par [`generateur-dp`](https://github.com/eliott-mo/uniteoutilspv-generateur-dp).
+préalable, produite par [`generateur-dp`](https://github.com/UNITe-Dev-PV/uniteoutilspv-generateur-dp).
 
 > **Vous reprenez l'outil ?** Lire [`DEMARRAGE.md`](DEMARRAGE.md) (installation, première
 > conversation Claude Code), puis [`CLAUDE.md`](CLAUDE.md) (déroulé d'un PHOM, règles acquises).

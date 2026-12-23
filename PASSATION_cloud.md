@@ -29,9 +29,9 @@ par un rendu ne l'est pas.** C'est la seule question à se poser avant de lancer
 
 | Dépôt | GitHub | Rôle |
 |---|---|---|
-| `photomontage` | `eliott-mo/uniteoutilspv-photomontage` | celui-ci : lit un plan, monte la scène 3D, rend, compose |
-| `generateur-dp` | `eliott-mo/uniteoutilspv-generateur-dp` | écrit le contrat `geometries.gpkg` + `projet.json` que `lecture_contrat.py` consomme ; compose la planche DP 6 depuis les montages |
-| `photos-geoloc` | `eliott-mo/uniteoutilspv-rapport-photos` | produit les cartes `Photos géolocalisées.html`, d'où viennent position et cap des prises de vue |
+| `photomontage` | `UNITe-Dev-PV/uniteoutilspv-photomontage` | celui-ci : lit un plan, monte la scène 3D, rend, compose |
+| `generateur-dp` | `UNITe-Dev-PV/uniteoutilspv-generateur-dp` | écrit le contrat `geometries.gpkg` + `projet.json` que `lecture_contrat.py` consomme ; compose la planche DP 6 depuis les montages |
+| `photos-geoloc` | `UNITe-Dev-PV/uniteoutilspv-rapport-photos` | produit les cartes `Photos géolocalisées.html`, d'où viennent position et cap des prises de vue |
 
 ## 3. Où en est le travail
 
